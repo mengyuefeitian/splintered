@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const entry = new URL('../harmony/entry/src/main/', import.meta.url);
+const page = readFileSync(new URL('ets/pages/Index.ets', entry), 'utf8');
+const stage = () => readFileSync(new URL('ets/components/ArtifactStage.ets', entry), 'utf8');
+
+test('native stages use the supplied independent raster artwork', () => {
+  assert.doesNotMatch(page, /drawArtifactStage|PuzzleSky|puzzle_sky/);
+  assert.match(page, /ArtifactStage\(\{[^}]*success: true/);
+  assert.match(page, /ArtifactStage\(\{ model: levelModel\(this\.activeLevelId\), placement:/);
+  assert.match(stage(), /ModelType\.TEXTURE/);
+  for (const asset of ['platform', 'platform_success', 'success_glow', 'success_title']) {
+    const path = new URL(`resources/base/media/${asset}.png`, entry);
+    assert.ok(readFileSync(path).length > 1024);
+    assert.match(page + stage(), new RegExp(`app\\.media\\.${asset}['"]`));
+  }
+});
+
+test('collection reveals the real card on impact, with textured shards over the gallery', () => {
+  assert.doesNotMatch(stage(), /app\.media\.success_ring/);
+  assert.match(page, /this\.screen = successExitRoute\(this\.firstCompletion\)/);
+  assert.match(page, /if \(elapsed >= COLLECT_LANDING_MS\) \{\s*this\.collectRevealed = true/);
+  assert.match(page, /this\.collectCardCenter = \{/);
+  assert.match(page, /this\.drawCollectShard\(item\.uv/);
+  assert.match(page, /ctx\.drawImage\(texture,/);
+  assert.doesNotMatch(page, /design_collect_laurel/);
+});
+
+test('gallery follows the fixed catalog and shows collection progress', () => {
+  assert.doesNotMatch(page, /TextInput\(|sortMode|visibleLevels/);
+  assert.match(page, /ForEach\(LEVELS,/);
+  assert.match(page, /Progress\(\{ value: this\.completedIds\.length, total: LEVELS\.length/);
+});
+
+test('gallery, controls, and collection use the reference artwork', () => {
+  for (const asset of ['design_avatar', 'design_settings', 'design_card', 'design_card_completed',
+    'design_back', 'design_reset_button', 'design_exit_button']) {
+    assert.ok(readFileSync(new URL(`resources/base/media/${asset}.png`, entry)).length > 0);
+    assert.match(page, new RegExp(`app\\.media\\.${asset}['"]`));
+  }
+  assert.match(page, /Text\('华为账号'\)/);
+});
+
+test('startup and settings follow the confirmed design entry points', () => {
+  assert.match(page, /screen === 'welcome'/);
+  assert.match(page, /LoginWithHuaweiIDButton\(\{/);
+  assert.doesNotMatch(page, /暂时以本机访客体验|private loginView/);
+  assert.match(page, /ToggleType\.Switch/);
+  assert.match(page, /关于空间迷踪/);
+});
+
+test('vibration is connected to the native controls', () => {
+  assert.match(page, /Text\('振动反馈'\)/);
+  assert.match(page, /vibrator\.startVibration/);
+});
+
+test('the background alone expands through the system safe area', () => {
+  assert.match(page, /\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\]\)/);
+});
+
+test('detail uses the fixed original-texture stage without rotation gestures', () => {
+  const detail = page.slice(page.indexOf('private detailView()'), page.indexOf("Text('藏品简介')"));
+  assert.match(detail, /ArtifactStage\(\{ model: levelModel\(this\.activeLevelId\), placement:/);
+  assert.doesNotMatch(page, /TurntableStage|exhibitModel/);
+  assert.doesNotMatch(stage(), /PanGesture|PinchGesture/);
+  assert.match(stage(), /root\.scale = \{ x: frame\.size, y: frame\.size, z: \.001 \}/);
+});

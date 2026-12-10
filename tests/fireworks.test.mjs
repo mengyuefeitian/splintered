@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { makeTextParticles, fireworkPosition, rocketPosition } from '../prototype/fireworks.mjs';
+const points = [{ x: 100, y: 40 }, { x: 180, y: 60 }];
+const particles = makeTextParticles(points, 400, 700, () => .5);
+assert.equal(particles.length, 2);
+assert.ok(particles.every(p => Number.isFinite(p.targetX) && Number.isFinite(p.targetY)));
+const first = particles[0];
+assert.equal(fireworkPosition(first, 300, 400, 120).alpha, 0);
+assert.deepEqual(fireworkPosition(first, 1050, 400, 120), { x: first.targetX, y: first.targetY, alpha: 1 });
+assert.ok(fireworkPosition(first, 2200, 400, 120).y > first.targetY);
+assert.equal(fireworkPosition(first, 3100, 400, 120).alpha, 0);
+assert.ok(rocketPosition(0, 400, 700).y > rocketPosition(400, 400, 700).y);
+console.log('fireworks tests passed');

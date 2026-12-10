@@ -1,0 +1,9 @@
+/build/
+/entry/build/
+/.hvigor/
+/oh_modules/
+/entry/oh_modules/
+/local.properties
+*.hap
+*.hsp
+.DS_Store

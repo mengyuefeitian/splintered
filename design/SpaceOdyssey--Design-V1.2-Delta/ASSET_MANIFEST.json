@@ -1,0 +1,188 @@
+[
+  {
+    "path": "03-BrandAssets/UI/card.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      512,
+      512
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/stars.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      1440,
+      3200
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/avatar.png",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      256,
+      256
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/avatar.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      256,
+      256
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/button.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      480,
+      96
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/exit.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      24,
+      24
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/reset.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      24,
+      24
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/back.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      24,
+      24
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/stars.png",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      1440,
+      3200
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/settings.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      24,
+      24
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/card-completed.svg",
+    "status": "新增独立矢量或栅格设计资源",
+    "size": [
+      512,
+      512
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/platform.png",
+    "size": [
+      2048,
+      1024
+    ],
+    "status": "候选：总览裁切、近似去底、放大；待视觉验收",
+    "source_crop": [
+      25,
+      96,
+      460,
+      304
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/platform-success.png",
+    "size": [
+      2048,
+      1024
+    ],
+    "status": "候选：总览裁切、近似去底、放大；待视觉验收",
+    "source_crop": [
+      490,
+      96,
+      912,
+      304
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/success-glow.png",
+    "size": [
+      2048,
+      2048
+    ],
+    "status": "候选：总览裁切、近似去底、放大；待视觉验收",
+    "source_crop": [
+      940,
+      97,
+      1205,
+      304
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/success-ring.png",
+    "size": [
+      2048,
+      1024
+    ],
+    "status": "候选：总览裁切、近似去底、放大；待视觉验收",
+    "source_crop": [
+      1232,
+      98,
+      1512,
+      304
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/success-title.png",
+    "size": [
+      1024,
+      512
+    ],
+    "status": "候选：总览裁切、近似去底、放大；待视觉验收",
+    "source_crop": [
+      26,
+      362,
+      384,
+      516
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/crystals.png",
+    "size": [
+      1024,
+      1024
+    ],
+    "status": "候选：总览裁切、近似去底、放大；待视觉验收",
+    "source_crop": [
+      701,
+      362,
+      943,
+      516
+    ]
+  },
+  {
+    "path": "03-BrandAssets/UI/platform-halo.png",
+    "size": [
+      2048,
+      1024
+    ],
+    "status": "候选：总览裁切、近似去底、放大；待视觉验收",
+    "source_crop": [
+      968,
+      362,
+      1258,
+      516
+    ]
+  }
+]

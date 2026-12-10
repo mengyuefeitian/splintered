@@ -1,0 +1,15 @@
+.DS_Store
+__pycache__/
+*.pyc
+.idea/
+library-read-*/
+node_modules/
+
+# signing material (certs live outside repo; build profile holds encrypted passwords)
+*.p12
+*.p7b
+*.cer
+*.csr
+*.pem
+harmony/build-profile.json5
+harmony/build-profile.json5.debug*
