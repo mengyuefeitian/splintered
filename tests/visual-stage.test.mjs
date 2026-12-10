@@ -47,6 +47,20 @@ test('collection breaks the solved picture into its shards and rebuilds it insid
   assert.doesNotMatch(page, /design_collect_laurel|drawCollectImpact|drawCollectRing/);
 });
 
+test('leaving the solved picture is safe while it glides, when backgrounded, and on small screens', () => {
+  // Taps are ignored until the reveal glide has finished, so the collect source rect is the final one.
+  assert.match(page, /if \(!this\.solved \|\| this\.solvedProgress < 1 \|\| this\.screen !== 'puzzle'\) return;/);
+  // Backgrounding releases the 3D scene and skips the collection animation.
+  const hide = page.slice(page.indexOf('onPageHide(): void'), page.indexOf('aboutToDisappear'));
+  assert.match(hide, /if \(this\.solved && this\.screen === 'puzzle'\) \{[\s\S]*this\.destroyPuzzleScene\(\);/);
+  // The result text scrolls inside a bounded area while the button stays pinned below it.
+  const panel = page.slice(page.indexOf('private solvedPanel()'), page.indexOf('private artifactMetadata()'));
+  assert.match(panel, /Scroll\(\) \{[\s\S]*\}\.width\('100%'\)\.constraintSize\(\{ maxHeight: this\.puzzleHeight \* \.5 \}\)/);
+  assert.ok(panel.indexOf("Button(this.firstCompletion") > panel.indexOf('constraintSize'));
+  // The held picture is redrawn whenever the canvas initialises before the timer runs.
+  assert.match(page, /if \(this\.collectTimer < 0 && !this\.collectStarting\) this\.drawCollect\(0\);/);
+});
+
 test('gallery follows the fixed catalog and shows collection progress', () => {
   assert.doesNotMatch(page, /TextInput\(|sortMode|visibleLevels/);
   assert.match(page, /ForEach\(LEVELS,/);

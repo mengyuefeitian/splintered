@@ -132,6 +132,15 @@ struct Index {
     if (this.screen === 'puzzle' && !this.playing) {
       this.queuePoseSave().catch(() => console.error('Puzzle pose save failed on background'));
     }
+    if (this.solved && this.screen === 'puzzle') {
+      // The result is already saved; leave the 3D scene instead of keeping a GPU surface
+      // alive in the background, without replaying the collection animation later.
+      const first = this.firstCompletion;
+      this.destroyPuzzleScene();
+      if (first) this.galleryTargetId = this.activeLevelId;
+      this.screen = successExitRoute(first);
+      return;
+    }
     this.screen = backgroundRoute(this.screen);
   }
 
@@ -610,7 +619,7 @@ struct Index {
   }
 
   private leaveSolved(): void {
-    if (!this.solved || this.screen !== 'puzzle') return;
+    if (!this.solved || this.solvedProgress < 1 || this.screen !== 'puzzle') return;
     const first = this.firstCompletion;
     const animate = first && !this.reducedMotion;
     this.collectSource = animate ? solvedImageRect(
@@ -657,14 +666,13 @@ struct Index {
   // starts as soon as the gallery has scrolled the card into place.
   private startCollectCanvas(): void {
     if (!this.collecting || !this.collectCanvasReady || !this.collectCanvasOrigin || !this.collectSource) return;
-    if (!this.collectTexture) {
-      try {
-        this.collectTexture = new ImageBitmap(levelImage(this.activeLevelId));
-        this.drawCollect(0);
-      } catch (_) {
-        this.stopCollect();
-        return;
-      }
+    try {
+      if (!this.collectTexture) this.collectTexture = new ImageBitmap(levelImage(this.activeLevelId));
+      // A canvas resize clears its bitmap, so redraw the held picture until the timer takes over.
+      if (this.collectTimer < 0 && !this.collectStarting) this.drawCollect(0);
+    } catch (_) {
+      this.stopCollect();
+      return;
     }
     if (this.collectTimer >= 0 || this.collectStarting || !this.collectPositioned || !this.collectCardRect) return;
     this.collectStarting = true;
@@ -714,7 +722,13 @@ struct Index {
     } else {
       // The shards are home. Keep the picture over the card for a few frames, until the
       // real card picture underneath is on screen, then only the light remains.
-      if (t < COLLECT_LAND + .07) ctx.drawImage(texture, card.x, card.y, card.width, card.height);
+      if (t < COLLECT_LAND + .07) {
+        const bounce = this.collectCardScale;
+        const cx = card.x + card.width / 2;
+        const cy = card.y + card.height / 2;
+        ctx.drawImage(texture, cx - card.width * bounce / 2, cy - card.height * bounce / 2,
+          card.width * bounce, card.height * bounce);
+      }
       this.drawCollectLight((t - COLLECT_LAND) / (1 - COLLECT_LAND), card);
     }
   }
@@ -1103,21 +1117,25 @@ struct Index {
   @Builder
   private solvedPanel() {
     Column({ space: 10 }) {
-      if (this.firstCompletion) {
-        Column({ space: 9 }) {
-          Text(this.currentLevel().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor(TEXT)
-            .width('100%').textAlign(TextAlign.Center)
-          Text(this.currentLevel().description).fontSize(15).fontColor(MUTED).lineHeight(23)
-            .width('100%')
-        }.width('86%').padding(16).backgroundColor('#1A2852').borderRadius(12)
-          .border({ width: 1, color: '#52679A' })
-      } else {
-        Text('恭喜！你还原了').fontSize(16).fontColor(TEXT)
-        Text(`「${this.currentLevel().title}」`).fontSize(20).fontColor(TEXT)
-      }
-      Column() {
-        this.artifactMetadata()
-      }.width('86%')
+      Scroll() {
+        Column({ space: 10 }) {
+          if (this.firstCompletion) {
+            Column({ space: 9 }) {
+              Text(this.currentLevel().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor(TEXT)
+                .width('100%').textAlign(TextAlign.Center)
+              Text(this.currentLevel().description).fontSize(15).fontColor(MUTED).lineHeight(23)
+                .width('100%')
+            }.width('86%').padding(16).backgroundColor('#1A2852').borderRadius(12)
+              .border({ width: 1, color: '#52679A' })
+          } else {
+            Text('恭喜！你还原了').fontSize(16).fontColor(TEXT)
+            Text(`「${this.currentLevel().title}」`).fontSize(20).fontColor(TEXT)
+          }
+          Column() {
+            this.artifactMetadata()
+          }.width('86%')
+        }.width('100%')
+      }.width('100%').constraintSize({ maxHeight: this.puzzleHeight * .5 }).scrollBar(BarState.Off)
       Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
         .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
         .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)

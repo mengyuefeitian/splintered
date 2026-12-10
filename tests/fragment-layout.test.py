@@ -15,6 +15,7 @@ CAMERA_HALF_HEIGHT = 2.65
 NARROWEST_VIEW_ASPECT = 0.42      # width / height of the 3D area on the narrowest phone
 OBJECT_RADIUS = 0.62              # farthest opaque pixel from the object centre, solved pose
 OBJECT_RADIUS_TOLERANCE = 0.04
+SAFETY = 0.98                     # keep at least 2% of the viewport as margin
 
 
 def load(level):
@@ -50,8 +51,12 @@ for level in range(1, 59):
     # 1. Shards never leave the narrowest phone viewport, whatever the rotation.
     farthest = max(math.hypot(*point) for point in points)
     visible_half_width = CAMERA_HALF_HEIGHT * NARROWEST_VIEW_ASPECT
-    assert worst_screen_offset(farthest) <= visible_half_width, \
+    assert worst_screen_offset(farthest) <= visible_half_width * SAFETY, \
         (level, 'shard cloud radius', round(farthest, 3))
+    # The generator's radius budget is a soft target: a grid corner over transparent
+    # pixels cannot be pulled in by depth alone. Keep the overshoot small and explicit.
+    assert farthest <= 1.05, (level, 'shard cloud radius', round(farthest, 3))
+    assert max(abs(point[2]) for point in points) <= .75, (level, 'shard depth')
 
     # 2. The solved artifact is presented at one consistent size on every level.
     left, top = corners[0][0], corners[0][1]

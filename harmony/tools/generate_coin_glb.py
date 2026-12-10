@@ -12,9 +12,11 @@ CAMERA_DISTANCE = 3.6
 CAMERA_HALF_HEIGHT = 2.65
 SHARD_THICKNESS = .018
 CAP_SUBDIVISIONS = 10
-# Layout budget (see tests/fragment-layout.test.py). Every point of the scattered
-# artifact must stay inside a sphere of MAX_SHARD_RADIUS around the origin, which
-# keeps it on screen for any rotation on a 0.42-aspect phone viewport.
+# Layout budget (see tests/fragment-layout.test.py). Shards are pulled towards z=0
+# until they sit inside a sphere of MAX_SHARD_RADIUS around the origin, which keeps
+# them on screen for any rotation on a 0.42-aspect phone viewport. It is a soft target:
+# a grid corner over transparent pixels can stay a few percent outside (the test
+# checks the real on-screen limit, with margin).
 OBJECT_RADIUS = .62      # farthest opaque pixel from the artifact centre, solved pose
 DEPTH_RANGE = .55        # shard base depth is spread over [-DEPTH_RANGE, DEPTH_RANGE]
 SLOPE_RANGE = (.6, 1.5)  # tilt of a shard, in plane units of depth per plane unit
