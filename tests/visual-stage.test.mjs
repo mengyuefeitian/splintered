@@ -8,14 +8,27 @@ const stage = () => readFileSync(new URL('ets/components/ArtifactStage.ets', ent
 
 test('native stages use the supplied independent raster artwork', () => {
   assert.doesNotMatch(page, /drawArtifactStage|PuzzleSky|puzzle_sky/);
-  assert.match(page, /ArtifactStage\(\{[^}]*success: true/);
   assert.match(page, /ArtifactStage\(\{ model: levelModel\(this\.activeLevelId\), placement:/);
   assert.match(stage(), /ModelType\.TEXTURE/);
-  for (const asset of ['platform', 'platform_success', 'success_glow', 'success_title']) {
+  for (const asset of ['platform', 'success_glow', 'success_title']) {
     const path = new URL(`resources/base/media/${asset}.png`, entry);
     assert.ok(readFileSync(path).length > 1024);
     assert.match(page + stage(), new RegExp(`app\\.media\\.${asset}['"]`));
   }
+});
+
+test('success is presented in the puzzle scene instead of loading a second one', () => {
+  assert.doesNotMatch(page, /ArtifactStage\(\{[^}]*success: true/);
+  assert.doesNotMatch(page, /this\.screen === 'success'/);
+  const present = page.slice(page.indexOf('private async presentSolved()'), page.indexOf('private leaveSolved()'));
+  assert.match(present, /display\.visible = true/);
+  assert.match(present, /shards\.visible = false/);
+  assert.match(present, /node\.position = \{ x: 0, y: lift \* progress, z: 0 \}/);
+  assert.doesNotMatch(present, /Scene\.load|destroy\(/);
+  // The 3D area must not change size when the result panel appears.
+  const puzzle = page.slice(page.indexOf('private puzzleView()'), page.indexOf('private solvedPanel()'));
+  assert.match(puzzle, /\.opacity\(1 - this\.solvedProgress\)\.enabled\(!this\.solved\)/);
+  assert.match(puzzle, /if \(this\.solved\) \{\s*Image\(\$r\('app\.media\.success_title'\)\)/);
 });
 
 test('collection reveals the real card on impact, with textured shards over the gallery', () => {

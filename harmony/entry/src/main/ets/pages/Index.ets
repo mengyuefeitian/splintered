@@ -12,6 +12,7 @@ import { backgroundRoute, completionRoute, successExitRoute } from '../core/Sess
 import { LEVELS, LevelSpec } from '../core/LevelCatalog';
 import { levelImage, levelModel } from '../core/LevelAssets';
 import { ArtifactStage } from '../components/ArtifactStage';
+import { ScreenRect, SOLVED_CENTER_Y, solvedImageRect, solvedLift, easeOutCubic } from '../core/SolvedLayout';
 import { CollectPoint, CollectTarget, collectOrigin, collectShard, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
 import { authorizationFailureText } from '../core/AuthPolicy';
 import { GameAudio } from '../core/GameAudio';
@@ -31,6 +32,7 @@ interface CollectRenderShard {
 }
 
 const CONSENT_VERSION: string = '1';
+const SOLVED_REVEAL_MS: number = 650;
 
 @Entry
 @Component
@@ -51,6 +53,8 @@ struct Index {
   @State sceneError: boolean = false;
   @State scaleValue: number = 1;
   @State completionGlow: number = 0;
+  @State solved: boolean = false;
+  @State solvedProgress: number = 0;
   @State reducedMotion: boolean = false;
   @State vibrationEnabled: boolean = true;
   @State musicEnabled: boolean = true;
@@ -79,6 +83,8 @@ struct Index {
   private touchCount: number = 0;
   private puzzleWidth: number = 360;
   private puzzleHeight: number = 440;
+  private puzzleOrigin: CollectTarget = { x: 0, y: 0 };
+  private collectSource: ScreenRect | null = null;
   private stableTimer: number = -1;
   private playing: boolean = false;
   private firstCompletion: boolean = false;
@@ -359,6 +365,9 @@ struct Index {
     this.sceneReady = false;
     this.sceneError = false;
     this.scaleValue = 1;
+    this.solved = false;
+    this.solvedProgress = 0;
+    this.collectSource = null;
     this.initial = initialRotation();
     this.current = this.initial;
     let stage: string = '读取进度';
@@ -474,14 +483,13 @@ struct Index {
       if (!this.completedIds.includes(this.activeLevelId)) this.completedIds = [...this.completedIds, this.activeLevelId];
       await this.playPuzzleCompletion();
       this.info = '';
-      const oldScene = this.scene;
-      this.scene = null;
-      this.node = null;
-      this.puzzleCamera = null;
-      this.sceneReady = false;
-      oldScene?.destroy();
       const route = completionRoute(first, this.skipCompletionAnimation, this.reducedMotion);
       this.firstCompletion = first;
+      if (route === 'success') {
+        await this.presentSolved();
+        return;
+      }
+      this.destroyPuzzleScene();
       this.screen = route;
     } catch (_) {
       this.playing = false;
@@ -528,7 +536,6 @@ struct Index {
         }
         if (elapsed >= flashStart && !confirmed) {
           confirmed = true;
-          this.info = '拼合成功';
           this.gameAudio?.playEffect('success_chime');
         }
         if (confirmed) {
@@ -554,11 +561,70 @@ struct Index {
     return this.poseWrite;
   }
 
-  private exitSuccess(): void {
-    if (this.screen !== 'success') return;
-    if (this.firstCompletion) {
+  private destroyPuzzleScene(): void {
+    const oldScene = this.scene;
+    this.scene = null;
+    this.node = null;
+    this.puzzleCamera = null;
+    this.sceneReady = false;
+    this.solved = false;
+    this.solvedProgress = 0;
+    oldScene?.destroy();
+  }
+
+  // The solved picture stays in the very scene, camera and view rectangle the
+  // puzzle used: only the flat picture replaces the shards (identical pixels at
+  // the solved pose), then it glides up while the result panel fades in.
+  private async presentSolved(): Promise<void> {
+    const node = this.node;
+    if (!node) return;
+    node.rotation = identity();
+    const display = node.getNodeByPath('puzzle_display');
+    const shards = node.getNodeByPath('puzzle_shards');
+    if (display) display.visible = true;
+    if (shards) shards.visible = false;
+    this.solved = true;
+    const startZoom = this.scaleValue;
+    const lift = solvedLift();
+    const apply = (progress: number): void => {
+      this.solvedProgress = progress;
+      this.scaleValue = startZoom + (1 - startZoom) * progress;
+      this.updatePuzzleZoom();
+      node.position = { x: 0, y: lift * progress, z: 0 };
+    };
+    if (this.reducedMotion || this.skipCompletionAnimation) {
+      apply(1);
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const started = Date.now();
+      const timer = setInterval(() => {
+        const t = (Date.now() - started) / SOLVED_REVEAL_MS;
+        if (this.node !== node) {
+          clearInterval(timer);
+          resolve();
+          return;
+        }
+        apply(easeOutCubic(t));
+        if (t >= 1) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 16);
+    });
+  }
+
+  private leaveSolved(): void {
+    if (!this.solved || this.screen !== 'puzzle') return;
+    const first = this.firstCompletion;
+    const animate = first && !this.reducedMotion;
+    this.collectSource = animate ? solvedImageRect(
+      { x: this.puzzleOrigin.x, y: this.puzzleOrigin.y, width: this.puzzleWidth, height: this.puzzleHeight },
+      this.currentLevel().plane, solvedLift()) : null;
+    this.destroyPuzzleScene();
+    if (first) {
       this.galleryTargetId = this.activeLevelId;
-      this.collecting = !this.reducedMotion;
+      this.collecting = animate;
       if (this.collecting) {
         this.collectCardScale = .86;
         this.collectCardOpacity = .08;
@@ -568,7 +634,7 @@ struct Index {
         }, 900);
       }
     }
-    this.screen = successExitRoute(this.firstCompletion);
+    this.screen = successExitRoute(first);
   }
 
   private stopCollect(): void {
@@ -1052,7 +1118,7 @@ struct Index {
       Row() {
         Image($r('app.media.design_back')).width(48).height(48).padding(12)
           .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => this.exitPuzzle())
+          .onClick(() => { if (this.solved) this.leaveSolved(); else this.exitPuzzle(); })
         Blank()
         Text(`第 ${this.activeLevelId.slice(1)} 关`).fontSize(18).fontColor(TEXT)
         Blank()
@@ -1060,7 +1126,14 @@ struct Index {
       }.width('100%')
       Stack({ alignContent: Alignment.Bottom }) {
         Image($r('app.media.platform')).width('90%').aspectRatio(2)
-          .objectFit(ImageFit.Contain).accessibilityLevel('no')
+          .objectFit(ImageFit.Contain).opacity(1 - this.solvedProgress).accessibilityLevel('no')
+        if (this.solved) {
+          Image($r('app.media.success_glow')).width(this.puzzleWidth * .82).aspectRatio(1)
+            .objectFit(ImageFit.Contain).opacity(this.solvedProgress * .85)
+            .position({ x: this.puzzleWidth * .09,
+              y: this.puzzleHeight * (.5 - (.5 - SOLVED_CENTER_Y) * this.solvedProgress) - this.puzzleWidth * .41 })
+            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+        }
         if (this.sceneReady && this.scene) {
           Component3D({scene:this.scene,modelType:ModelType.TEXTURE})
             .width('100%').height('100%').backgroundColor(Color.Transparent)
@@ -1078,10 +1151,17 @@ struct Index {
           Text(this.info).fontSize(14).fontColor(GOLD).width('100%').textAlign(TextAlign.Center)
             .position({ x: 0, y: 12 }).hitTestBehavior(HitTestMode.None)
         }
+        if (this.solved) {
+          Image($r('app.media.success_title')).width('76%').height(88)
+            .objectFit(ImageFit.Contain).opacity(this.solvedProgress).position({ x: '12%', y: 4 })
+            .hitTestBehavior(HitTestMode.None).accessibilityText('解谜成功')
+          this.solvedPanel()
+        }
       }.width('100%').layoutWeight(1)
         .onAreaChange((_, area) => {
           this.puzzleWidth = Number(area.width);
           this.puzzleHeight = Number(area.height);
+          this.puzzleOrigin = { x: Number(area.globalPosition.x), y: Number(area.globalPosition.y) };
         })
         .onTouch((event: TouchEvent) => this.touchPuzzle(event))
       if (this.sceneError) { Button('重试加载').onClick(() => this.openPuzzle()) }
@@ -1100,8 +1180,34 @@ struct Index {
           Image($r('app.media.design_exit_button')).width('100%').height('100%').objectFit(ImageFit.Contain)
         }.layoutWeight(1).height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('退出')
           .onClick(() => this.exitPuzzle())
-      }
+      }.opacity(1 - this.solvedProgress).enabled(!this.solved)
     }.width('100%').height('100%').padding(16)
+  }
+
+  @Builder
+  private solvedPanel() {
+    Column({ space: 10 }) {
+      if (this.firstCompletion) {
+        Column({ space: 9 }) {
+          Text(this.currentLevel().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor(TEXT)
+            .width('100%').textAlign(TextAlign.Center)
+          Text(this.currentLevel().description).fontSize(15).fontColor(MUTED).lineHeight(23)
+            .width('100%')
+        }.width('86%').padding(16).backgroundColor('#1A2852').borderRadius(12)
+          .border({ width: 1, color: '#52679A' })
+      } else {
+        Text('恭喜！你还原了').fontSize(16).fontColor(TEXT)
+        Text(`「${this.currentLevel().title}」`).fontSize(20).fontColor(TEXT)
+      }
+      Column() {
+        this.artifactMetadata()
+      }.width('86%')
+      Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
+        .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
+        .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)
+        .backgroundImageSize({ width: '100%', height: '100%' })
+        .onClick(() => this.leaveSolved())
+    }.width('100%').padding({ bottom: 8 }).opacity(this.solvedProgress)
   }
 
   @Builder
@@ -1256,37 +1362,6 @@ struct Index {
     else if (this.screen === 'gallery') { this.galleryView() }
     else if (this.screen === 'puzzle') { this.puzzleView() }
     else if (this.screen === 'detail') { this.detailView() }
-    else if (this.screen === 'success') {
-      Column({ space: 14 }) {
-        Scroll() {
-          Column({ space: 12 }) {
-            Image($r('app.media.success_title')).width('76%').height(88)
-              .objectFit(ImageFit.Contain).accessibilityText('解谜成功')
-            ArtifactStage({ model: levelModel(this.activeLevelId), success: true, placement: this.currentLevel().stage })
-            if (this.firstCompletion) {
-              Column({ space: 9 }) {
-                Text(this.currentLevel().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor(TEXT)
-                  .width('100%').textAlign(TextAlign.Center)
-                Text(this.currentLevel().description).fontSize(15).fontColor(MUTED).lineHeight(23)
-                  .width('100%')
-              }.width('86%').padding(16).backgroundColor('#1A2852').borderRadius(12)
-                .border({ width: 1, color: '#52679A' })
-            } else {
-              Text('恭喜！你还原了').fontSize(16).fontColor(TEXT)
-              Text(`「${this.currentLevel().title}」`).fontSize(20).fontColor(TEXT)
-            }
-            Column() {
-              this.artifactMetadata()
-            }.width('86%')
-          }.width('100%').padding({ top: 16, bottom: 12 }).alignItems(HorizontalAlign.Center)
-        }.width('100%').layoutWeight(1)
-        Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
-          .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
-          .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)
-          .backgroundImageSize({ width: '100%', height: '100%' })
-          .onClick(() => this.exitSuccess())
-      }.width('100%').height('100%').alignItems(HorizontalAlign.Center).padding({ bottom: 22 })
-    }
     else if (this.screen === 'about') {
       Column({ space: 16 }) {
         Image($r('app.media.foreground')).width(96).height(96).objectFit(ImageFit.Contain)
