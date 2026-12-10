@@ -257,12 +257,13 @@ struct Index {
   // Show the last known nickname and avatar at once so the account card is filled offline
   // and before the Huawei ID profile request returns.
   private async showCachedProfile(openID: string): Promise<void> {
+    const epoch = this.authEpoch;
     try {
       const prefs = await preferences.getPreferences(this.context(), 'space_odyssey_profile');
       const keys = profileKeys(openID);
       const cached = normalizeProfile(String(await prefs.get(keys.nickname, '')),
         String(await prefs.get(keys.avatar, '')));
-      if (openID !== this.accountKey && this.accountKey) return;
+      if (epoch !== this.authEpoch || openID !== this.accountKey) return;
       this.accountNickname = cached.nickname;
       this.accountAvatar = cached.avatar;
     } catch (_) { console.warn('Cached account profile unavailable'); }
@@ -315,7 +316,18 @@ struct Index {
     }
   }
 
+  private async clearCachedProfile(openID: string): Promise<void> {
+    try {
+      const prefs = await preferences.getPreferences(this.context(), 'space_odyssey_profile');
+      const keys = profileKeys(openID);
+      await prefs.delete(keys.nickname);
+      await prefs.delete(keys.avatar);
+      await prefs.flush();
+    } catch (_) { console.warn('Account profile cache clear failed'); }
+  }
+
   private async signOut(): Promise<void> {
+    const leaving = this.accountKey;
     try {
       const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
       await session.put('signed_out', true);
@@ -323,6 +335,7 @@ struct Index {
       this.authEpoch++;
       this.authBusy = false;
       this.accountKey = '';
+      if (leaving) await this.clearCachedProfile(leaving);
       this.accountNickname = '';
       this.accountAvatar = '';
       this.profileBusy = false;

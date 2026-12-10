@@ -73,6 +73,9 @@ test('retired turntable, firework and guest code stays removed', () => {
     'entry/src/main/resources/rawfile/exhibit_001.glb', 'entry/src/main/resources/rawfile/exhibit_058.glb'];
   for (const path of gone) assert.equal(existsSync(new URL(path, root)), false, path);
   assert.doesNotMatch(page, /guest_active|GUEST_ACCOUNT_KEY/);
+  // The cached profile is only shown for the current sign-in and is erased on sign-out.
+  assert.match(page, /if \(epoch !== this\.authEpoch \|\| openID !== this\.accountKey\) return;/);
+  assert.match(page, /if \(leaving\) await this\.clearCachedProfile\(leaving\);/);
   const stage = readFileSync(new URL('entry/src/main/ets/components/ArtifactStage.ets', root), 'utf8');
   assert.doesNotMatch(stage, /success/, 'the artifact stage no longer has a success look');
 });
