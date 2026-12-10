@@ -14,7 +14,7 @@ import { levelImage, levelModel } from '../core/LevelAssets';
 import { ArtifactStage } from '../components/ArtifactStage';
 import { ScreenRect, solvedImageRect, solvedLift, solvedPlatformRect, easeOutCubic, fitZoom, VIEW_HALF_HEIGHT } from '../core/SolvedLayout';
 import { CollectTarget, puzzleTriangles, containRect, shardCentroid, shardPose, COLLECT_HOLD, COLLECT_LAND, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
-import { authorizationFailureText } from '../core/AuthPolicy';
+import { AccountProfile, authorizationFailureText, normalizeProfile, profileKeys, silentLoginHint } from '../core/AuthPolicy';
 import { GameAudio } from '../core/GameAudio';
 import { clampVolume } from '../core/AudioPolicy';
 
@@ -181,8 +181,7 @@ struct Index {
       if (!this.consentSaved) { this.screen = 'welcome'; return; }
       const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
       const signedOut = await session.get('signed_out', true);
-      const guestActive = await session.get('guest_active', false);
-      if (signedOut === true || guestActive === true) this.screen = 'welcome';
+      if (signedOut === true) this.screen = 'welcome';
       else await this.authorize();
     } catch (_) { this.screen = 'welcome'; }
   }
@@ -232,7 +231,6 @@ struct Index {
         }
         const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
         await session.put('signed_out', false);
-        await session.put('guest_active', false);
         await session.flush();
       }
       if (epoch !== this.authEpoch) return;
@@ -241,17 +239,43 @@ struct Index {
       this.completed = completedIds.includes(this.activeLevelId);
       this.info = '';
       this.screen = 'gallery';
+      await this.showCachedProfile(openID);
       this.refreshAccountProfile(interactive);
     } catch (error) {
       const code = (error as BusinessError)?.code || 0;
       console.error('Huawei sign-in failed, stage=' + stage + ', code=' + code);
       if (epoch === this.authEpoch) {
         this.screen = interactive ? 'consent' : 'welcome';
-        this.info = interactive ? `${stage}失败，请重试${DEBUG && code ? `（${code}）` : ''}` : '';
+        const hint = silentLoginHint(code);
+        this.info = hint || (interactive ? `${stage}失败，请重试${DEBUG && code ? `（${code}）` : ''}` : '');
       }
     } finally {
       if (epoch === this.authEpoch) this.authBusy = false;
     }
+  }
+
+  // Show the last known nickname and avatar at once so the account card is filled offline
+  // and before the Huawei ID profile request returns.
+  private async showCachedProfile(openID: string): Promise<void> {
+    try {
+      const prefs = await preferences.getPreferences(this.context(), 'space_odyssey_profile');
+      const keys = profileKeys(openID);
+      const cached = normalizeProfile(String(await prefs.get(keys.nickname, '')),
+        String(await prefs.get(keys.avatar, '')));
+      if (openID !== this.accountKey && this.accountKey) return;
+      this.accountNickname = cached.nickname;
+      this.accountAvatar = cached.avatar;
+    } catch (_) { console.warn('Cached account profile unavailable'); }
+  }
+
+  private async saveCachedProfile(openID: string, profile: AccountProfile): Promise<void> {
+    try {
+      const prefs = await preferences.getPreferences(this.context(), 'space_odyssey_profile');
+      const keys = profileKeys(openID);
+      await prefs.put(keys.nickname, profile.nickname);
+      await prefs.put(keys.avatar, profile.avatar);
+      await prefs.flush();
+    } catch (_) { console.warn('Account profile cache write failed'); }
   }
 
   private async refreshAccountProfile(prompt: boolean): Promise<void> {
@@ -272,9 +296,10 @@ struct Index {
       if (response.state !== request.state || !data || data.openID !== account) {
         throw new Error('profile response mismatch');
       }
-      this.accountNickname = data.nickName?.trim() || '';
-      const avatar = data.avatarUri?.trim() || '';
-      this.accountAvatar = avatar.startsWith('https://') ? avatar : '';
+      const profile = normalizeProfile(data.nickName, data.avatarUri);
+      this.accountNickname = profile.nickname;
+      this.accountAvatar = profile.avatar;
+      await this.saveCachedProfile(account, profile);
       if (prompt && !this.accountNickname && !this.accountAvatar) {
         this.profileMessage = '华为账号未返回昵称或头像';
       }
@@ -294,7 +319,6 @@ struct Index {
     try {
       const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
       await session.put('signed_out', true);
-      await session.put('guest_active', false);
       await session.flush();
       this.authEpoch++;
       this.authBusy = false;
