@@ -13,7 +13,7 @@ import { LEVELS, LevelSpec } from '../core/LevelCatalog';
 import { levelImage, levelModel } from '../core/LevelAssets';
 import { ArtifactStage } from '../components/ArtifactStage';
 import { ScreenRect, SOLVED_CENTER_Y, solvedImageRect, solvedLift, easeOutCubic } from '../core/SolvedLayout';
-import { CollectPoint, CollectTarget, collectOrigin, collectShard, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
+import { CollectTarget, puzzleTriangles, containRect, shardCentroid, shardPose, COLLECT_HOLD, COLLECT_LAND, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
 import { authorizationFailureText } from '../core/AuthPolicy';
 import { GameAudio } from '../core/GameAudio';
 import { clampVolume } from '../core/AudioPolicy';
@@ -24,13 +24,6 @@ const BLUE: string = '#79A9FF';
 const GOLD: string = '#E6C58B';
 const TEXT: string = '#F0F4FF';
 const MUTED: string = '#B5C3DF';
-interface CollectRenderShard {
-  uv: number[];
-  index: number;
-  offset: CollectTarget;
-  point: CollectPoint;
-}
-
 const CONSENT_VERSION: string = '1';
 const SOLVED_REVEAL_MS: number = 650;
 
@@ -67,6 +60,7 @@ struct Index {
     new loginComponentManager.LoginWithHuaweiIDButtonController();
   @State collecting: boolean = false;
   @State collectRevealed: boolean = false;
+  @State collectFade: number = 1;
   @State collectCardScale: number = 1;
   @State collectCardOpacity: number = 1;
   @State legalReturn: string = 'consent';
@@ -99,12 +93,13 @@ struct Index {
   private collectEpoch: number = 0;
   private collectStarted: number = 0;
   private collectCanvasOrigin: CollectTarget | null = null;
-  private collectCardCenter: CollectTarget | null = null;
-  private collectCardRadius: number = 46;
+  private collectCardRect: ScreenRect | null = null;
+  private collectShards: number[][] = [];
   private collectCanvasReady: boolean = false;
   private collectPositioned: boolean = false;
   private collectWidth: number = 360;
   private collectHeight: number = 640;
+  private collectStarting: boolean = false;
   private collectTexture: ImageBitmap | null = null;
   private gameAudio: GameAudio | null = null;
   private audioWrite: Promise<void> = Promise.resolve();
@@ -626,12 +621,13 @@ struct Index {
       this.galleryTargetId = this.activeLevelId;
       this.collecting = animate;
       if (this.collecting) {
-        this.collectCardScale = .86;
-        this.collectCardOpacity = .08;
+        this.collectCardScale = 1;
+        this.collectCardOpacity = .35;
+        this.collectFade = 0;
         const epoch = ++this.collectEpoch;
         setTimeout(() => {
           if (epoch === this.collectEpoch && this.collectTimer < 0) this.stopCollect();
-        }, 900);
+        }, 2500);
       }
     }
     this.screen = successExitRoute(first);
@@ -641,225 +637,149 @@ struct Index {
     this.collectEpoch++;
     this.collecting = false;
     this.collectRevealed = false;
+    this.collectFade = 1;
     this.collectCardScale = 1;
     this.collectCardOpacity = 1;
     this.collectCanvasReady = false;
     this.collectPositioned = false;
+    this.collectStarting = false;
     this.collectCanvasOrigin = null;
-    this.collectCardCenter = null;
+    this.collectCardRect = null;
+    this.collectSource = null;
     if (this.collectTimer >= 0) clearInterval(this.collectTimer);
     this.collectTimer = -1;
     this.collectTexture?.close();
     this.collectTexture = null;
   }
 
+  // The result page picture is drawn at once, exactly where the solved artifact was,
+  // so there is no gap between leaving the puzzle and the animation. The break-up
+  // starts as soon as the gallery has scrolled the card into place.
   private startCollectCanvas(): void {
-    if (!this.collecting || !this.collectPositioned || !this.collectCanvasReady || this.collectTimer >= 0) return;
-    const target = this.collectTarget();
-    if (!target) return;
-    const shards = this.currentLevel().collectShards;
-    try {
-      this.collectTexture = new ImageBitmap(levelImage(this.activeLevelId));
-      this.collectStarted = Date.now();
-      this.drawCollect(0, target, shards);
-      this.gameAudio?.playEffect('collect_whoosh');
-    } catch (_) {
-      this.stopCollect();
-      return;
-    }
-    this.collectTimer = setInterval(() => {
-      const elapsed = Date.now() - this.collectStarted;
-      const currentTarget = this.collectTarget();
-      if (elapsed >= COLLECT_DURATION_MS || !currentTarget) {
+    if (!this.collecting || !this.collectCanvasReady || !this.collectCanvasOrigin || !this.collectSource) return;
+    if (!this.collectTexture) {
+      try {
+        this.collectTexture = new ImageBitmap(levelImage(this.activeLevelId));
+        this.drawCollect(0);
+      } catch (_) {
         this.stopCollect();
         return;
       }
+    }
+    if (this.collectTimer >= 0 || this.collectStarting || !this.collectPositioned || !this.collectCardRect) return;
+    this.collectStarting = true;
+    this.collectShards = puzzleTriangles(this.currentLevel().grid);
+    this.collectStarted = Date.now();
+    this.gameAudio?.playEffect('collect_whoosh');
+    this.collectTimer = setInterval(() => {
+      const elapsed = Date.now() - this.collectStarted;
+      if (elapsed >= COLLECT_DURATION_MS || !this.collectCardRect) {
+        this.stopCollect();
+        return;
+      }
+      this.collectFade = elapsed < 360 ? easeOutCubic(elapsed / 360) : 1;
       if (elapsed >= COLLECT_LANDING_MS) {
         this.collectRevealed = true;
-        const t = Math.min(1, (elapsed - COLLECT_LANDING_MS) / 220);
-        this.collectCardOpacity = .08 + .92 * (1 - Math.pow(1 - t, 3));
-        this.collectCardScale = .86 + .14 * (1 + 2.4 * Math.pow(t - 1, 3) + 1.4 * Math.pow(t - 1, 2));
+        const k = (elapsed - COLLECT_LANDING_MS) / (COLLECT_DURATION_MS - COLLECT_LANDING_MS);
+        this.collectCardOpacity = .35 + .65 * easeOutCubic(k * 2);
+        this.collectCardScale = 1 + .05 * Math.sin(Math.PI * Math.min(1, k));
       }
       try {
-        this.drawCollect(elapsed, currentTarget, shards);
+        this.drawCollect(elapsed);
       } catch (_) {
         this.stopCollect();
       }
     }, 16);
   }
 
-  private collectTarget(): CollectTarget | null {
-    if (!this.collectCanvasOrigin || !this.collectCardCenter) return null;
-    const x = this.collectCardCenter.x - this.collectCanvasOrigin.x;
-    const y = this.collectCardCenter.y - this.collectCanvasOrigin.y;
-    if (x > 0 && y > 0 && x < this.collectWidth && y < this.collectHeight) return { x, y };
-    return null;
+  private toCanvas(rect: ScreenRect): ScreenRect {
+    const origin: CollectTarget = this.collectCanvasOrigin ?? { x: 0, y: 0 };
+    return { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height };
   }
 
-  private drawCollect(elapsed: number, target: CollectTarget, shards: number[][]): void {
+  private drawCollect(elapsed: number): void {
+    const texture = this.collectTexture;
+    if (!texture || !this.collectSource || texture.width <= 0 || texture.height <= 0) return;
     const ctx = this.collectContext;
-    const width = this.collectWidth;
-    const height = this.collectHeight;
     const t = elapsed / COLLECT_DURATION_MS;
-    ctx.clearRect(0, 0, width, height);
+    const source = this.toCanvas(this.collectSource);
+    const card = this.collectCardRect ? this.toCanvas(this.collectCardRect) : source;
+    ctx.clearRect(0, 0, this.collectWidth, this.collectHeight);
+    if (t < COLLECT_HOLD) {
+      ctx.drawImage(texture, source.x, source.y, source.width, source.height);
+    } else if (t < COLLECT_LAND) {
+      for (let index = 0; index < this.collectShards.length; index++) {
+        this.drawCollectShard(texture, this.collectShards[index], index, t, source, card);
+      }
+    } else {
+      // The shards are home. Keep the picture over the card for a few frames, until the
+      // real card picture underneath is on screen, then only the light remains.
+      if (t < COLLECT_LAND + .07) ctx.drawImage(texture, card.x, card.y, card.width, card.height);
+      this.drawCollectLight((t - COLLECT_LAND) / (1 - COLLECT_LAND), card);
+    }
+  }
+
+  private drawCollectShard(texture: ImageBitmap, triangle: number[], index: number, t: number,
+    source: ScreenRect, card: ScreenRect): void {
+    const pose = shardPose(t, index, triangle, source, card);
+    const centroid = shardCentroid(triangle);
+    const ctx = this.collectContext;
     ctx.save();
     try {
-      ctx.globalAlpha = Math.max(0, (1 - t / .8) * .42);
-      ctx.fillStyle = '#050812';
-      ctx.fillRect(0, 0, width, height);
-
-      const origin = collectOrigin(width, height);
-      if (t < .38) {
-        const pulse = t / .38;
-        const ease = 1 - Math.pow(1 - pulse, 3);
-        this.drawCollectRing(origin, 24 + ease * width * .43, '#F59E0B', (1 - pulse) * .75, 2.5);
-        this.drawCollectRing(origin, 12 + ease * width * .32, '#38BDF8', (1 - pulse) * .68, 1.8);
-      }
-      if (t > .14 && t < .88) {
-        const lock = Math.min(1, (t - .14) / .35);
-        const alpha = lock * Math.min(1, (.88 - t) / .10);
-        const r = this.collectCardRadius;
-        ctx.save();
-        try {
-          ctx.translate(target.x, target.y);
-          ctx.rotate(t * 7.5);
-          ctx.setLineDash([10, 7]);
-          this.drawCollectRing({ x: 0, y: 0 }, r * (1.18 - lock * .18), '#38BDF8', alpha * .85, 2);
-          ctx.rotate(-t * 17.5);
-          ctx.setLineDash([5, 6]);
-          this.drawCollectRing({ x: 0, y: 0 }, r * .72, '#F59E0B', alpha * .9, 1.6);
-          const halo = ctx.createRadialGradient(0, 0, 1, 0, 0, r * .85);
-          halo.addColorStop(0, '#FEF3C7');
-          halo.addColorStop(.5, '#38BDF84D');
-          halo.addColorStop(1, '#38BDF800');
-          ctx.globalAlpha = alpha * .55;
-          ctx.fillStyle = halo;
-          ctx.fillRect(-r, -r, 2 * r, 2 * r);
-        } finally {
-          ctx.restore();
-        }
-      }
-      if (t < .84) this.drawCollectFlight(elapsed, target, shards);
-      if (elapsed >= COLLECT_LANDING_MS) this.drawCollectImpact(t, target);
-    } finally {
-      ctx.restore();
-    }
-  }
-
-  private drawCollectRing(center: CollectTarget, radius: number, color: string,
-    opacity: number, lineWidth: number): void {
-    const ctx = this.collectContext;
-    ctx.globalAlpha = opacity;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lineWidth;
-    ctx.beginPath();
-    ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  private drawCollectFlight(elapsed: number, target: CollectTarget, shards: number[][]): void {
-    const texture = this.collectTexture;
-    if (!texture || !texture.width || !texture.height) return;
-    const ctx = this.collectContext;
-    const width = this.collectWidth;
-    const height = this.collectHeight;
-    const scale = width * .72 / Math.max(texture.width, texture.height);
-    const imageWidth = texture.width * scale;
-    const imageHeight = texture.height * scale;
-    const origin = collectOrigin(width, height);
-    const t = elapsed / COLLECT_DURATION_MS;
-    const assemble = Math.max(0, 1 - t / .105);
-    if (assemble > 0) {
-      ctx.globalAlpha = assemble;
-      ctx.drawImage(texture, origin.x - imageWidth / 2, origin.y - imageHeight / 2, imageWidth, imageHeight);
-    }
-    const items: CollectRenderShard[] = shards.map((uv: number[], index: number): CollectRenderShard => {
-      const offset: CollectTarget = {
-        x: ((uv[0] + uv[2] + uv[4]) / 3 - .5) * imageWidth,
-        y: ((uv[1] + uv[3] + uv[5]) / 3 - .5) * imageHeight
-      };
-      return { uv, index, offset, point: collectShard(elapsed, index, width, height, target, offset) };
-    });
-    items.sort((a, b) => a.point.depth - b.point.depth);
-    ctx.lineCap = 'round';
-    for (const item of items) {
-      if (t > .26) {
-        ctx.strokeStyle = item.index % 2 === 0 ? '#FDE68A' : '#7DD3FC';
-        ctx.globalAlpha = .34 * Math.max(0, 1 - (t - .26) / .58);
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        const tail = collectShard(elapsed - 63, item.index, width, height, target, item.offset);
-        ctx.moveTo(tail.x, tail.y);
-        for (let step = 2; step >= 0; step--) {
-          const trail = collectShard(elapsed - step * 21, item.index, width, height, target, item.offset);
-          ctx.lineTo(trail.x, trail.y);
-        }
-        ctx.stroke();
-      }
-      this.drawCollectShard(item.uv, item.point, 1 - assemble);
-    }
-  }
-
-  private drawCollectImpact(t: number, target: CollectTarget): void {
-    const ctx = this.collectContext;
-    const p = (t - .82) / .18;
-    const ease = 1 - Math.pow(1 - p, 3);
-    const alpha = 1 - p;
-    const width = this.collectWidth;
-    this.drawCollectRing(target, 16 + ease * width * .32, '#FBBF24', alpha * .95, 3.5 * (1 - p * .7));
-    this.drawCollectRing(target, 10 + ease * width * .23, '#38BDF8', alpha * .75, 1.8);
-    ctx.globalAlpha = alpha;
-    for (let i = 0; i < 34; i++) {
-      const angle = i * 2.399963;
-      const distance = ease * width * (.21 + (i % 11) * .031);
-      ctx.fillStyle = i % 2 === 0 ? '#FDE047' : '#7DD3FC';
+      ctx.translate(pose.x, pose.y);
+      ctx.rotate(pose.angle);
+      ctx.scale(pose.scale * pose.squeeze, pose.scale);
       ctx.beginPath();
-      ctx.arc(target.x + Math.cos(angle) * distance, target.y + Math.sin(angle) * distance,
-        (1.8 + (i % 6) * .48) * (1 - p * .5), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  private drawCollectShard(uv: number[], point: CollectPoint, opacity: number): void {
-    const texture = this.collectTexture;
-    if (!texture || texture.width <= 0 || texture.height <= 0) return;
-    const ctx = this.collectContext;
-    const scale = point.size * 5 / Math.max(texture.width, texture.height);
-    const w = texture.width * scale;
-    const h = texture.height * scale;
-    const u = (uv[0] + uv[2] + uv[4]) / 3;
-    const v = (uv[1] + uv[3] + uv[5]) / 3;
-    ctx.save();
-    try {
-      ctx.globalAlpha = opacity;
-      ctx.translate(point.x, point.y);
-      ctx.rotate(point.angle);
-      const yaw = Math.cos(point.yaw);
-      const pitch = Math.cos(point.pitch);
-      ctx.transform(yaw, 0, Math.sin(point.yaw) * Math.sin(point.pitch), pitch, 0, 0);
-      const facing = Math.abs(yaw * pitch);
-      const glint = Math.pow(Math.max(0, (facing - .86) / .14), 1.8);
-      ctx.shadowColor = '#FEF3C7';
-      ctx.shadowBlur = 12 * glint;
-      ctx.beginPath();
-      ctx.moveTo((uv[0] - u) * w, (uv[1] - v) * h);
-      ctx.lineTo((uv[2] - u) * w, (uv[3] - v) * h);
-      ctx.lineTo((uv[4] - u) * w, (uv[5] - v) * h);
+      ctx.moveTo((triangle[0] - centroid[0]) * source.width, (triangle[1] - centroid[1]) * source.height);
+      ctx.lineTo((triangle[2] - centroid[0]) * source.width, (triangle[3] - centroid[1]) * source.height);
+      ctx.lineTo((triangle[4] - centroid[0]) * source.width, (triangle[5] - centroid[1]) * source.height);
       ctx.closePath();
       ctx.save();
       try {
         ctx.clip();
-        ctx.drawImage(texture, -u * w, -v * h, w, h);
+        ctx.drawImage(texture, -centroid[0] * source.width, -centroid[1] * source.height,
+          source.width, source.height);
+        // A shard turned away from the viewer is darker, which reads as depth.
+        ctx.fillStyle = '#050A1E';
+        ctx.globalAlpha = (1 - pose.squeeze) * .5;
+        ctx.fill();
       } finally {
         ctx.restore();
       }
-      ctx.globalAlpha = opacity * (.35 + glint * .65);
+      ctx.globalAlpha = .3;
       ctx.strokeStyle = '#FFF4D8';
-      ctx.lineWidth = .8 + glint * .8;
+      ctx.lineWidth = .8 / pose.scale;
       ctx.stroke();
     } finally {
       ctx.restore();
     }
+  }
+
+  // A soft ring of light spreads from the card when the picture is whole again.
+  private drawCollectLight(progress: number, card: ScreenRect): void {
+    const ctx = this.collectContext;
+    const ease = easeOutCubic(progress);
+    ctx.save();
+    try {
+      ctx.globalAlpha = Math.max(0, 1 - progress) * .7;
+      ctx.strokeStyle = '#FDE68A';
+      ctx.lineWidth = 2.5 * (1 - progress * .7);
+      ctx.beginPath();
+      ctx.arc(card.x + card.width / 2, card.y + card.height / 2, card.width * (.55 + ease * .55), 0, Math.PI * 2);
+      ctx.stroke();
+    } finally {
+      ctx.restore();
+    }
+  }
+
+  private recordCollectCard(id: string, area: Area): void {
+    if (!this.collecting || this.collectRevealed || id !== this.activeLevelId) return;
+    const plane = this.currentLevel().plane;
+    this.collectCardRect = containRect({
+      x: Number(area.globalPosition.x), y: Number(area.globalPosition.y),
+      width: Number(area.width), height: Number(area.height)
+    }, plane.width / plane.height);
+    this.startCollectCanvas();
   }
 
   private touchPuzzle(event: TouchEvent): void {
@@ -1049,9 +969,14 @@ struct Index {
           ForEach(LEVELS, (level: LevelSpec) => {
             GridItem() {
               Column({ space: 6 }) {
-                if (this.completedIds.includes(level.id) && (!this.collecting || this.collectRevealed || level.id !== this.activeLevelId)) {
+                if (this.completedIds.includes(level.id)) {
+                  // While the shards fly in, the picture slot is laid out but invisible, so its
+                  // real position is known and the card picture appears exactly where they land.
                   Image(levelImage(level.id)).width('86%').height('72%').objectFit(ImageFit.Contain)
+                    .opacity(this.collecting && !this.collectRevealed && level.id === this.activeLevelId ? 0 : 1)
+                    .onAreaChange((_, area) => this.recordCollectCard(level.id, area))
                   Text(level.title).width('88%').fontSize(14).fontColor(TEXT).fontWeight(FontWeight.Medium)
+                    .opacity(this.collecting && !this.collectRevealed && level.id === this.activeLevelId ? 0 : 1)
                     .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
                 } else {
                   Text(level.id.slice(1)).fontSize(36).fontColor(TEXT).fontWeight(FontWeight.Medium)
@@ -1065,15 +990,6 @@ struct Index {
                 .scale({ x: this.collecting && level.id === this.activeLevelId ? this.collectCardScale : 1,
                   y: this.collecting && level.id === this.activeLevelId ? this.collectCardScale : 1 })
                 .onClick(() => { if (!this.collecting) this.openLevel(level.id); })
-                .onAreaChange((_, area) => {
-                  if (!this.collecting || this.collectRevealed || level.id !== this.activeLevelId) return;
-                  this.collectCardRadius = Math.min(Number(area.width), Number(area.height)) * .44;
-                  this.collectCardCenter = {
-                    x: Number(area.globalPosition.x) + Number(area.width) / 2,
-                    y: Number(area.globalPosition.y) + Number(area.height) / 2
-                  };
-                  this.startCollectCanvas();
-                })
             }
           }, (level: LevelSpec) => level.id)
         }.columnsTemplate('1fr 1fr').columnsGap(12).rowsGap(12).width('100%').layoutWeight(1)
@@ -1093,7 +1009,7 @@ struct Index {
               }, 48);
             }, 16);
           })
-      }.width('100%').height('100%').padding(16)
+      }.width('100%').height('100%').padding(16).opacity(this.collecting ? this.collectFade : 1)
       if (this.collecting) {
         Canvas(this.collectContext).width('100%').height('100%')
           .hitTestBehavior(HitTestMode.Block)

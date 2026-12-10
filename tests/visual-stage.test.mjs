@@ -31,14 +31,20 @@ test('success is presented in the puzzle scene instead of loading a second one',
   assert.match(puzzle, /if \(this\.solved\) \{\s*Image\(\$r\('app\.media\.success_title'\)\)/);
 });
 
-test('collection reveals the real card on impact, with textured shards over the gallery', () => {
+test('collection breaks the solved picture into its shards and rebuilds it inside the card', () => {
   assert.doesNotMatch(stage(), /app\.media\.success_ring/);
-  assert.match(page, /this\.screen = successExitRoute\(this\.firstCompletion\)/);
+  assert.match(page, /this\.screen = successExitRoute\(first\)/);
+  // Starts from the exact rectangle of the solved picture, ends in the card picture rectangle.
+  assert.match(page, /this\.collectSource = animate \? solvedImageRect\(/);
+  assert.match(page, /this\.collectCardRect = containRect\(/);
+  assert.match(page, /shardPose\(t, index, triangle, source, card\)/);
+  assert.match(page, /puzzleTriangles\(this\.currentLevel\(\)\.grid\)/);
+  assert.match(page, /ctx\.clip\(\)/);
+  assert.match(page, /ctx\.drawImage\(texture, -centroid\[0\] \* source\.width/);
+  // The card picture is laid out (but hidden) during the flight so its real rectangle is known.
+  assert.match(page, /\.onAreaChange\(\(_, area\) => this\.recordCollectCard\(level\.id, area\)\)/);
   assert.match(page, /if \(elapsed >= COLLECT_LANDING_MS\) \{\s*this\.collectRevealed = true/);
-  assert.match(page, /this\.collectCardCenter = \{/);
-  assert.match(page, /this\.drawCollectShard\(item\.uv/);
-  assert.match(page, /ctx\.drawImage\(texture,/);
-  assert.doesNotMatch(page, /design_collect_laurel/);
+  assert.doesNotMatch(page, /design_collect_laurel|drawCollectImpact|drawCollectRing/);
 });
 
 test('gallery follows the fixed catalog and shows collection progress', () => {
