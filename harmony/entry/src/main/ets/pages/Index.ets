@@ -12,7 +12,7 @@ import { backgroundRoute, completionRoute, successExitRoute } from '../core/Sess
 import { LEVELS, LevelSpec } from '../core/LevelCatalog';
 import { levelImage, levelModel } from '../core/LevelAssets';
 import { ArtifactStage } from '../components/ArtifactStage';
-import { ScreenRect, SOLVED_CENTER_Y, solvedImageRect, solvedLift, easeOutCubic } from '../core/SolvedLayout';
+import { ScreenRect, SOLVED_CENTER_Y, solvedImageRect, solvedLift, easeOutCubic, fitZoom } from '../core/SolvedLayout';
 import { CollectTarget, puzzleTriangles, containRect, shardCentroid, shardPose, COLLECT_HOLD, COLLECT_LAND, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
 import { authorizationFailureText } from '../core/AuthPolicy';
 import { GameAudio } from '../core/GameAudio';
@@ -368,7 +368,7 @@ struct Index {
     this.info = '正在加载三维关卡…';
     this.sceneReady = false;
     this.sceneError = false;
-    this.scaleValue = 1;
+    this.fitPuzzleZoom();
     this.solved = false;
     this.solvedProgress = 0;
     this.collectSource = null;
@@ -441,6 +441,13 @@ struct Index {
 
   private applyPuzzleView(): void {
     if (this.node) this.node.rotation = this.current;
+  }
+
+  // No manual zoom: the view always shows the artifact as large as the screen allows
+  // while every shard stays on screen, whatever the rotation.
+  private fitPuzzleZoom(): void {
+    this.scaleValue = fitZoom(this.puzzleWidth / this.puzzleHeight);
+    this.updatePuzzleZoom();
   }
 
   private updatePuzzleZoom(): void {
@@ -588,12 +595,9 @@ struct Index {
     if (display) display.visible = true;
     if (shards) shards.visible = false;
     this.solved = true;
-    const startZoom = this.scaleValue;
-    const lift = solvedLift();
+    const lift = solvedLift(this.scaleValue);
     const apply = (progress: number): void => {
       this.solvedProgress = progress;
-      this.scaleValue = startZoom + (1 - startZoom) * progress;
-      this.updatePuzzleZoom();
       node.position = { x: 0, y: lift * progress, z: 0 };
     };
     if (this.reducedMotion || this.skipCompletionAnimation) {
@@ -624,7 +628,7 @@ struct Index {
     const animate = first && !this.reducedMotion;
     this.collectSource = animate ? solvedImageRect(
       { x: this.puzzleOrigin.x, y: this.puzzleOrigin.y, width: this.puzzleWidth, height: this.puzzleHeight },
-      this.currentLevel().plane, solvedLift()) : null;
+      this.currentLevel().plane, solvedLift(this.scaleValue), this.scaleValue) : null;
     this.destroyPuzzleScene();
     if (first) {
       this.galleryTargetId = this.activeLevelId;
@@ -821,10 +825,8 @@ struct Index {
       const dx = touches[1].x-touches[0].x, dy = touches[1].y-touches[0].y;
       const distance = Math.hypot(dx,dy), angle = Math.atan2(dy,dx);
       if (event.type === TouchType.Move && this.pinchDistance > 0) {
-        this.scaleValue = Math.max(.7,Math.min(1.5,this.scaleValue*distance/this.pinchDistance));
         this.current = multiply(axisAngle(0,0,1,screenRollDelta(angle,this.pinchAngle)),this.current);
         this.applyPuzzleView();
-        this.updatePuzzleZoom();
       }
       this.pinchDistance = distance; this.pinchAngle = angle;
       this.cancelStable();
@@ -1091,6 +1093,7 @@ struct Index {
         .onAreaChange((_, area) => {
           this.puzzleWidth = Number(area.width);
           this.puzzleHeight = Number(area.height);
+          if (!this.solved) this.fitPuzzleZoom();
           this.puzzleOrigin = { x: Number(area.globalPosition.x), y: Number(area.globalPosition.y) };
         })
         .onTouch((event: TouchEvent) => this.touchPuzzle(event))
@@ -1101,9 +1104,8 @@ struct Index {
         }.layoutWeight(1).height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('重置')
           .onClick(() => {
           if (this.playing) return;
-          this.current = this.initial; this.scaleValue = 1;
+          this.current = this.initial;
           this.applyPuzzleView();
-          this.updatePuzzleZoom();
           this.cancelStable();
         })
         Button() {
@@ -1135,7 +1137,7 @@ struct Index {
             this.artifactMetadata()
           }.width('86%')
         }.width('100%')
-      }.width('100%').constraintSize({ maxHeight: this.puzzleHeight * .5 }).scrollBar(BarState.Off)
+      }.width('100%').constraintSize({ maxHeight: this.puzzleHeight * .42 }).scrollBar(BarState.Off)
       Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
         .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
         .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)

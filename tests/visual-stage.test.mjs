@@ -55,10 +55,18 @@ test('leaving the solved picture is safe while it glides, when backgrounded, and
   assert.match(hide, /if \(this\.solved && this\.screen === 'puzzle'\) \{[\s\S]*this\.destroyPuzzleScene\(\);/);
   // The result text scrolls inside a bounded area while the button stays pinned below it.
   const panel = page.slice(page.indexOf('private solvedPanel()'), page.indexOf('private artifactMetadata()'));
-  assert.match(panel, /Scroll\(\) \{[\s\S]*\}\.width\('100%'\)\.constraintSize\(\{ maxHeight: this\.puzzleHeight \* \.5 \}\)/);
+  assert.match(panel, /Scroll\(\) \{[\s\S]*\}\.width\('100%'\)\.constraintSize\(\{ maxHeight: this\.puzzleHeight \* \.42 \}\)/);
   assert.ok(panel.indexOf("Button(this.firstCompletion") > panel.indexOf('constraintSize'));
   // The held picture is redrawn whenever the canvas initialises before the timer runs.
   assert.match(page, /if \(this\.collectTimer < 0 && !this\.collectStarting\) this\.drawCollect\(0\);/);
+});
+
+test('the puzzle view fits its zoom automatically and offers no manual zoom', () => {
+  assert.match(page, /this\.scaleValue = fitZoom\(this\.puzzleWidth \/ this\.puzzleHeight\)/);
+  assert.doesNotMatch(page, /this\.scaleValue\s*\*\s*distance/);
+  assert.doesNotMatch(page, /Math\.max\(\.7,\s*Math\.min\(1\.5/);
+  const present = page.slice(page.indexOf('private async presentSolved()'), page.indexOf('private leaveSolved()'));
+  assert.doesNotMatch(present, /scaleValue =/, 'the zoom is kept while the artifact is presented');
 });
 
 test('gallery follows the fixed catalog and shows collection progress', () => {
