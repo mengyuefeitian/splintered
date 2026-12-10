@@ -15,6 +15,7 @@ CAMERA_HALF_HEIGHT = 2.65
 NARROWEST_VIEW_ASPECT = 0.42      # width / height of the 3D area on the narrowest phone
 OBJECT_RADIUS = 0.62              # farthest opaque pixel from the object centre, solved pose
 OBJECT_RADIUS_TOLERANCE = 0.04
+CLOUD_RADIUS = 0.94               # keep equal to CLOUD_RADIUS in SolvedLayout.ts (default zoom fits it)
 SAFETY = 0.98                     # keep at least 2% of the viewport as margin
 
 
@@ -57,6 +58,11 @@ for level in range(1, 59):
     # pixels cannot be pulled in by depth alone. Keep the overshoot small and explicit.
     assert farthest <= 1.05, (level, 'shard cloud radius', round(farthest, 3))
     assert max(abs(point[2]) for point in points) <= .75, (level, 'shard depth')
+
+    # The default zoom fits the 98th-percentile radius to the view width, so 98% of all
+    # shard vertices stay on screen at that zoom for every rotation.
+    radii = sorted(math.hypot(*point) for point in points)
+    assert radii[int(len(radii) * .98)] <= CLOUD_RADIUS, (level, 'p98 radius', round(radii[int(len(radii) * .98)], 3))
 
     # 2. The solved artifact is presented at one consistent size on every level.
     left, top = corners[0][0], corners[0][1]

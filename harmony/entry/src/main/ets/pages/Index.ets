@@ -12,7 +12,7 @@ import { backgroundRoute, completionRoute, successExitRoute } from '../core/Sess
 import { LEVELS, LevelSpec } from '../core/LevelCatalog';
 import { levelImage, levelModel } from '../core/LevelAssets';
 import { ArtifactStage } from '../components/ArtifactStage';
-import { ScreenRect, SOLVED_CENTER_Y, solvedImageRect, solvedLift, easeOutCubic, fitZoom } from '../core/SolvedLayout';
+import { ScreenRect, solvedImageRect, solvedLift, solvedPlatformRect, easeOutCubic, fitZoom, VIEW_HALF_HEIGHT } from '../core/SolvedLayout';
 import { CollectTarget, puzzleTriangles, containRect, shardCentroid, shardPose, COLLECT_HOLD, COLLECT_LAND, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
 import { authorizationFailureText } from '../core/AuthPolicy';
 import { GameAudio } from '../core/GameAudio';
@@ -595,7 +595,7 @@ struct Index {
     if (display) display.visible = true;
     if (shards) shards.visible = false;
     this.solved = true;
-    const lift = solvedLift(this.scaleValue);
+    const lift = this.solvedLiftValue();
     const apply = (progress: number): void => {
       this.solvedProgress = progress;
       node.position = { x: 0, y: lift * progress, z: 0 };
@@ -622,13 +622,22 @@ struct Index {
     });
   }
 
+  private solvedLiftValue(): number {
+    return solvedLift(this.scaleValue, this.currentLevel().stage.anchorY);
+  }
+
+  private solvedPlatform(): ScreenRect {
+    return solvedPlatformRect({ x: 0, y: 0, width: this.puzzleWidth, height: this.puzzleHeight },
+      this.currentLevel().stage, this.solvedLiftValue(), this.scaleValue);
+  }
+
   private leaveSolved(): void {
     if (!this.solved || this.solvedProgress < 1 || this.screen !== 'puzzle') return;
     const first = this.firstCompletion;
     const animate = first && !this.reducedMotion;
     this.collectSource = animate ? solvedImageRect(
       { x: this.puzzleOrigin.x, y: this.puzzleOrigin.y, width: this.puzzleWidth, height: this.puzzleHeight },
-      this.currentLevel().plane, solvedLift(this.scaleValue), this.scaleValue) : null;
+      this.currentLevel().plane, this.solvedLiftValue(), this.scaleValue) : null;
     this.destroyPuzzleScene();
     if (first) {
       this.galleryTargetId = this.activeLevelId;
@@ -1060,10 +1069,15 @@ struct Index {
         Image($r('app.media.platform')).width('90%').aspectRatio(2)
           .objectFit(ImageFit.Contain).opacity(1 - this.solvedProgress).accessibilityLevel('no')
         if (this.solved) {
+          Image($r('app.media.platform_success')).width(this.solvedPlatform().width)
+            .height(this.solvedPlatform().height).objectFit(ImageFit.Contain).opacity(this.solvedProgress)
+            .position({ x: this.solvedPlatform().x, y: this.solvedPlatform().y })
+            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
           Image($r('app.media.success_glow')).width(this.puzzleWidth * .82).aspectRatio(1)
             .objectFit(ImageFit.Contain).opacity(this.solvedProgress * .85)
             .position({ x: this.puzzleWidth * .09,
-              y: this.puzzleHeight * (.5 - (.5 - SOLVED_CENTER_Y) * this.solvedProgress) - this.puzzleWidth * .41 })
+              y: this.puzzleHeight / 2 - this.solvedLiftValue() * this.solvedProgress *
+                this.scaleValue * this.puzzleHeight / (2 * VIEW_HALF_HEIGHT) - this.puzzleWidth * .41 })
             .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         }
         if (this.sceneReady && this.scene) {
@@ -1119,25 +1133,16 @@ struct Index {
   @Builder
   private solvedPanel() {
     Column({ space: 10 }) {
-      Scroll() {
-        Column({ space: 10 }) {
-          if (this.firstCompletion) {
-            Column({ space: 9 }) {
-              Text(this.currentLevel().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor(TEXT)
-                .width('100%').textAlign(TextAlign.Center)
-              Text(this.currentLevel().description).fontSize(15).fontColor(MUTED).lineHeight(23)
-                .width('100%')
-            }.width('86%').padding(16).backgroundColor('#1A2852').borderRadius(12)
-              .border({ width: 1, color: '#52679A' })
-          } else {
-            Text('恭喜！你还原了').fontSize(16).fontColor(TEXT)
-            Text(`「${this.currentLevel().title}」`).fontSize(20).fontColor(TEXT)
-          }
-          Column() {
-            this.artifactMetadata()
-          }.width('86%')
-        }.width('100%')
-      }.width('100%').constraintSize({ maxHeight: this.puzzleHeight * .42 }).scrollBar(BarState.Off)
+      Column({ space: 8 }) {
+        Text(this.currentLevel().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor(TEXT)
+          .width('100%').textAlign(TextAlign.Center)
+        Text(this.currentLevel().description).fontSize(15).fontColor(MUTED).lineHeight(22)
+          .width('100%').maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('86%').padding(14).backgroundColor('#1A2852').borderRadius(12)
+        .border({ width: 1, color: '#52679A' })
+      Column() {
+        this.artifactMetadata()
+      }.width('86%')
       Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
         .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
         .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)

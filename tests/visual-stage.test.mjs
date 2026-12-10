@@ -53,10 +53,14 @@ test('leaving the solved picture is safe while it glides, when backgrounded, and
   // Backgrounding releases the 3D scene and skips the collection animation.
   const hide = page.slice(page.indexOf('onPageHide(): void'), page.indexOf('aboutToDisappear'));
   assert.match(hide, /if \(this\.solved && this\.screen === 'puzzle'\) \{[\s\S]*this\.destroyPuzzleScene\(\);/);
-  // The result text scrolls inside a bounded area while the button stays pinned below it.
+  // The result panel is a plain column (a Scroll without a height collapses to nothing) and
+  // always carries the artifact description; the gold platform is shown under the artifact.
   const panel = page.slice(page.indexOf('private solvedPanel()'), page.indexOf('private artifactMetadata()'));
-  assert.match(panel, /Scroll\(\) \{[\s\S]*\}\.width\('100%'\)\.constraintSize\(\{ maxHeight: this\.puzzleHeight \* \.42 \}\)/);
-  assert.ok(panel.indexOf("Button(this.firstCompletion") > panel.indexOf('constraintSize'));
+  assert.doesNotMatch(panel, /Scroll\(/);
+  assert.match(panel, /Text\(this\.currentLevel\(\)\.description\)/);
+  assert.doesNotMatch(panel, /if \(this\.firstCompletion\) \{\s*Column/);
+  const puzzleBody = page.slice(page.indexOf('private puzzleView()'), page.indexOf('private solvedPanel()'));
+  assert.match(puzzleBody, /Image\(\$r\('app\.media\.platform_success'\)\)/);
   // The held picture is redrawn whenever the canvas initialises before the timer runs.
   assert.match(page, /if \(this\.collectTimer < 0 && !this\.collectStarting\) this\.drawCollect\(0\);/);
 });
