@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const entry = new URL('../harmony/entry/src/main/', import.meta.url);
@@ -63,6 +63,18 @@ test('leaving the solved picture is safe while it glides, when backgrounded, and
   assert.match(puzzleBody, /Image\(\$r\('app\.media\.platform_success'\)\)/);
   // The held picture is redrawn whenever the canvas initialises before the timer runs.
   assert.match(page, /if \(this\.collectTimer < 0 && !this\.collectStarting\) this\.drawCollect\(0\);/);
+});
+
+test('retired turntable, firework and guest code stays removed', () => {
+  const root = new URL('../harmony/', import.meta.url);
+  const gone = ['entry/src/main/ets/components/TurntableStage.ets', 'entry/src/main/ets/core/TurntableMotion.ts',
+    'entry/src/main/ets/core/ExhibitAssets.ets', 'entry/src/main/ets/core/FireworkMath.ts',
+    'tools/build_exhibit_turntables.py', 'tools/ring_pommel_model.py', 'tools/triceratops_model.py',
+    'entry/src/main/resources/rawfile/exhibit_001.glb', 'entry/src/main/resources/rawfile/exhibit_058.glb'];
+  for (const path of gone) assert.equal(existsSync(new URL(path, root)), false, path);
+  assert.doesNotMatch(page, /guest_active|GUEST_ACCOUNT_KEY/);
+  const stage = readFileSync(new URL('entry/src/main/ets/components/ArtifactStage.ets', root), 'utf8');
+  assert.doesNotMatch(stage, /success/, 'the artifact stage no longer has a success look');
 });
 
 test('the puzzle view fits its zoom automatically and offers no manual zoom', () => {

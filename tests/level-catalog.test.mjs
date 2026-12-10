@@ -31,8 +31,8 @@ const { frameArtifact, STAGE_CAMERA_DISTANCE, STAGE_CAMERA_FOV } =
   await import('../harmony/entry/src/main/ets/core/StageFraming.ts');
 const unitHeight = 2 * STAGE_CAMERA_DISTANCE * Math.tan(STAGE_CAMERA_FOV / 2) / .74;
 for (const { stage } of LEVELS) {
-  for (const success of [false, true]) {
-    const frame = frameArtifact(stage, success);
+  {
+    const frame = frameArtifact(stage);
     assert.ok(frame.size > 0 && Number.isFinite(frame.cameraY));
     assert.ok(Math.abs(frame.cameraX - stage.anchorX * frame.size) < 1e-8);
     const grounded = stage.depthSpan > 0;
@@ -44,9 +44,3 @@ for (const { stage } of LEVELS) {
   }
 }
 
-const { turntableYaw } = await import('../harmony/entry/src/main/ets/core/TurntableMotion.ts');
-const quarter = Math.PI / 2;
-assert.equal(turntableYaw(0, 90, 360), quarter);
-assert.equal(turntableYaw(0, -90, 360), -quarter);
-assert.ok(Math.abs(turntableYaw(quarter, 360 * 20, 360) - quarter) < 1e-10);
-assert.notEqual(turntableYaw(turntableYaw(0, 180, 360), 30, 360), Math.PI);

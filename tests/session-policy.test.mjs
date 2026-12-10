@@ -1,13 +1,9 @@
 import assert from 'node:assert/strict';
-import { startupRoute, backgroundRoute, completionRoute, successExitRoute, GUEST_ACCOUNT_KEY } from '../harmony/entry/src/main/ets/core/SessionPolicy.ts';
+import * as policy from '../harmony/entry/src/main/ets/core/SessionPolicy.ts';
+const { backgroundRoute, completionRoute, successExitRoute } = policy;
 
-assert.equal(startupRoute(false, true, true, true), 'consent');
-assert.equal(startupRoute(true, true, true, true), 'guest');
-assert.equal(startupRoute(true, true, false, true), 'guest');
-assert.equal(startupRoute(true, false, true, true), 'login');
-assert.equal(startupRoute(true, false, false, false), 'account');
-assert.equal(startupRoute(true, true, false, false), 'login');
-assert.notEqual(GUEST_ACCOUNT_KEY, '');
+assert.equal(policy.GUEST_ACCOUNT_KEY, undefined, 'guest mode is gone');
+assert.equal(policy.startupRoute, undefined, 'startup routing is decided from consent and sign-out only');
 assert.equal(backgroundRoute('success'), 'gallery');
 assert.equal(backgroundRoute('puzzle'), 'puzzle');
 assert.equal(completionRoute(true, true, false), 'gallery');
