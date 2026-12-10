@@ -12,6 +12,34 @@ CAMERA_DISTANCE = 3.6
 CAMERA_HALF_HEIGHT = 2.65
 SHARD_THICKNESS = .018
 CAP_SUBDIVISIONS = 10
+# Layout budget (see tests/fragment-layout.test.py). Shards are pulled towards z=0
+# until they sit inside a sphere of MAX_SHARD_RADIUS around the origin, which keeps
+# them on screen for any rotation on a 0.42-aspect phone viewport. It is a soft target:
+# a grid corner over transparent pixels can stay a few percent outside (the test
+# checks the real on-screen limit, with margin).
+OBJECT_RADIUS = .62      # farthest opaque pixel from the artifact centre, solved pose
+DEPTH_RANGE = .55        # shard base depth is spread over [-DEPTH_RANGE, DEPTH_RANGE]
+SLOPE_RANGE = (.6, 1.5)  # tilt of a shard, in plane units of depth per plane unit
+MAX_SHARD_RADIUS = 1.02
+MAX_VERTEX_Z = .7
+OPAQUE_ALPHA = 96
+
+
+def plane_transform(source: Image.Image) -> tuple[float, float, float]:
+    """Return (centre_x, centre_y, scale): the opaque bbox centre in 0..1 image
+    coordinates and the factor that makes the farthest opaque pixel sit at OBJECT_RADIUS."""
+    image = source.convert('RGBA')
+    image.thumbnail((512, 512))
+    width, height = image.size
+    size = max(width, height)
+    left, top, right, bottom = image.getchannel('A').point(
+        lambda value: 255 if value > OPAQUE_ALPHA else 0).getbbox()
+    centre_x, centre_y = (left + right) / 2 / width, (top + bottom) / 2 / height
+    alpha = image.getchannel('A').load()
+    reach = max(math.hypot(((x + .5) / width - centre_x) * 2 * width / size,
+                           ((y + .5) / height - centre_y) * 2 * height / size)
+                for y in range(0, height, 2) for x in range(0, width, 2) if alpha[x, y] > OPAQUE_ALPHA)
+    return centre_x, centre_y, OBJECT_RADIUS / reach
 
 def puzzle_triangles(cells):
     """Tile the solved image with the level 004 triangle layout."""
@@ -65,16 +93,35 @@ def build(source_path: Path, level: int, cells: int = 5) -> list[list[float]]:
         coverage = sum(visible.tobytes())
         center = tuple(sum(vertex[axis] for vertex in triangle) / 3 for axis in (0, 1))
         candidates.append((triangle, coverage, center))
-    depths = [-1.72 + 3.44 * (i + rng.random()) / len(candidates) for i in range(len(candidates))]
+    centre_x, centre_y, scale = plane_transform(source)
+
+    def plane(x, y):
+        return ((x - centre_x) * 2 * width / size * scale,
+                (centre_y - y) * 2 * height / size * scale)
+
+    def shard_radius(vertices):
+        return max(math.hypot(math.hypot(px, py) * (CAMERA_DISTANCE - z) / CAMERA_DISTANCE, z)
+                   for px, py, z in vertices)
+
+    depths = [-DEPTH_RANGE + 2 * DEPTH_RANGE * (i + rng.random()) / len(candidates)
+              for i in range(len(candidates))]
     rng.shuffle(depths)
-    for (triangle, _, (center_x, center_y)), depth in zip(candidates, depths):
+    for (triangle, _, _), depth in zip(candidates, depths):
         direction = rng.uniform(0, math.tau)
-        slope = rng.uniform(2.4, 4.5)
+        slope = rng.uniform(*SLOPE_RANGE)
         slope_x = slope * math.cos(direction)
         slope_y = slope * math.sin(direction)
-        for x, y in triangle:
-            z = depth + slope_x * (x - center_x) + slope_y * (y - center_y)
-            positions.extend(((2 * x - 1) * width / size, (1 - 2 * y) * height / size, z))
+        flat = [plane(x, y) for x, y in triangle]
+        middle = tuple(sum(point[axis] for point in flat) / 3 for axis in (0, 1))
+        # Pull the shard towards z=0 until it fits inside the on-screen sphere.
+        for _ in range(60):
+            vertices = [(px, py, depth + slope_x * (px - middle[0]) + slope_y * (py - middle[1]))
+                        for px, py in flat]
+            if shard_radius(vertices) <= MAX_SHARD_RADIUS and all(abs(z) <= MAX_VERTEX_Z for _, _, z in vertices):
+                break
+            depth, slope_x, slope_y = depth * .93, slope_x * .93, slope_y * .93
+        for (x, y), (_, _, z) in zip(triangle, vertices):
+            positions.extend((*plane(x, y), z))
             uvs.extend((x, y))
 
     # Both caps follow the same rays from the solve camera. The image meets
@@ -82,9 +129,8 @@ def build(source_path: Path, level: int, cells: int = 5) -> list[list[float]]:
     solid = []
     cap_indices = []
     rim_indices = []
-    half_width, half_height = width / size, height / size
-    display = [-half_width, half_height, 0, half_width, half_height, 0,
-               -half_width, -half_height, 0, half_width, -half_height, 0]
+    (left, top), (right, bottom) = plane(0, 0), plane(1, 1)
+    display = [left, top, 0, right, top, 0, left, bottom, 0, right, bottom, 0]
     solid_uvs = []
     n = CAP_SUBDIVISIONS
     corners = [(0, 0), (n, 0), (0, n)]

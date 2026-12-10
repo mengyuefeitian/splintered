@@ -90,9 +90,9 @@ for level, spec in enumerate(levels, 1):
         assert any(abs(n[axis]) > .25 for n in normals), (level, axis)
     depths = coordinates[2::3]
     shard_centers = [sum(depths[i:i+3]) / 3 for i in range(0, len(depths), 3)]
-    assert min(shard_centers) < -1.4 and max(shard_centers) > 1.4, level
-    assert all(any(lo <= z < lo + .86 for z in shard_centers)
-               for lo in (-1.72, -.86, 0, .86)), level
+    assert min(shard_centers) < -.4 and max(shard_centers) > .4, level
+    assert all(any(lo <= z < lo + .35 for z in shard_centers)
+               for lo in (-.7, -.35, 0, .35)), level
     assert sum(hypot(*normal[:2]) > .5 for normal in normals) >= len(normals) / 2, level
     assert max(hypot(*point) for point in points) < distance - .1, level
     for axis in range(3):

@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from PIL import Image
-from generate_coin_glb import build
+from generate_coin_glb import build, plane_transform
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRY = ROOT / 'harmony/entry/src/main'
@@ -10,19 +10,30 @@ MANIFEST = ROOT / 'design/SpaceOdyssey/LEVEL_MANIFEST.json'
 
 
 def placement(source, record):
+    """Stage placement and image plane, in the same plane units the GLB uses
+    (artifact centred on the origin, farthest opaque pixel at OBJECT_RADIUS)."""
+    centre_x, centre_y, scale = plane_transform(source)
     alpha = source.convert('RGBA').getchannel('A')
     width, height = source.size
     x0, y0, x1, y1 = alpha.point(lambda value: 255 if value > 96 else 0).getbbox()
     bounds = (x0 / width, y0 / height, x1 / width, y1 / height)
     footprint = record.get('feet', ((bounds[0] + bounds[2]) / 2,) * 2 + (bounds[3],) * 2)
     normal = max(width, height)
-    return {
-        'width': round(2 * (bounds[2] - bounds[0]) * width / normal, 6),
-        'height': round(2 * (bounds[3] - bounds[1]) * height / normal, 6),
-        'anchorX': round((footprint[0] + footprint[1] - 1) * width / normal, 6),
-        'anchorY': round((1 - footprint[2] - footprint[3]) * height / normal, 6),
-        'depthSpan': round(2 * (footprint[3] - footprint[2]) * height / normal, 6),
+    unit_x, unit_y = 2 * width / normal * scale, 2 * height / normal * scale
+    stage = {
+        'width': round((bounds[2] - bounds[0]) * unit_x, 6),
+        'height': round((bounds[3] - bounds[1]) * unit_y, 6),
+        'anchorX': round(((footprint[0] + footprint[1]) / 2 - centre_x) * unit_x, 6),
+        'anchorY': round((centre_y - (footprint[2] + footprint[3]) / 2) * unit_y, 6),
+        'depthSpan': round((footprint[3] - footprint[2]) * unit_y, 6),
     }
+    plane = {
+        'width': round(unit_x, 6),
+        'height': round(unit_y, 6),
+        'centerX': round((.5 - centre_x) * unit_x, 6),
+        'centerY': round((centre_y - .5) * unit_y, 6),
+    }
+    return stage, plane
 
 
 def main():
@@ -35,7 +46,7 @@ def main():
         assert id == f'{expected:03d}', 'Level IDs must remain sequential and append-only'
         source = ROOT / 'design' / record['source']
         image = Image.open(source)
-        stage = placement(image, record)
+        stage, plane = placement(image, record)
         collect_shards = build(source, expected, record.get('grid', 5))
         if expected > 6:
             thumbnail = image.convert('RGBA')
@@ -45,6 +56,8 @@ def main():
         if 'collectionLocation' in record:
             item['collectionLocation'] = record['collectionLocation']
         item['stage'] = stage
+        item['plane'] = plane
+        item['grid'] = record.get('grid', 5)
         item['collectShards'] = collect_shards
         catalog.append('  ' + json.dumps(item, ensure_ascii=False) + ',')
         model_cases.append(f"    case '{id}': return $rawfile('level_{id}.glb');")
@@ -60,6 +73,15 @@ def main():
   depthSpan: number;
 }
 
+// The solved picture as laid out in the puzzle scene: size of the whole image and
+// the offset of its centre from the artifact centre, in scene plane units.
+export interface ImagePlane {
+  width: number;
+  height: number;
+  centerX: number;
+  centerY: number;
+}
+
 export interface LevelSpec {
   id: string;
   title: string;
@@ -68,6 +90,8 @@ export interface LevelSpec {
   category: string;
   collectionLocation?: string;
   stage: StagePlacement;
+  plane: ImagePlane;
+  grid: number;
   collectShards: number[][];
 }
 

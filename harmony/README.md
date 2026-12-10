@@ -24,14 +24,16 @@ DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk \
 node ../tests/native-math.test.mjs
 node ../tests/session-policy.test.mjs
 node ../tests/level-catalog.test.mjs
-node ../tests/firework.test.mjs
 node ../tests/collect-motion.test.mjs
 node ../tests/audio-policy.test.mjs
 node ../tests/auth-policy.test.mjs
+node ../tests/solved-layout.test.mjs
+node ../tests/visual-stage.test.mjs
+python3 ../tests/fragment-layout.test.py
 python3 ../tests/signing_profile.test.py
 python3 ../tests/glb.test.py
 ```
 
 ## 藏品摆台
 
-藏品详情与解谜成功页均使用原图纹理的固定角度展示。展品统一以原静态构图的 1.2 倍呈现，并根据藏品轮廓和接地点居中于台面。解谜页继续使用整体空间旋转。独立转台资源及生成脚本仍保存在工程中。
+藏品详情使用原图纹理的固定角度展示，并根据藏品轮廓和接地点居中于台面。解谜成功后不再切换页面：碎片场景原地换成同一张平面成品图，脚点落在金色摆台上，并在下方显示藏品简介。转台资源及生成脚本已移除。

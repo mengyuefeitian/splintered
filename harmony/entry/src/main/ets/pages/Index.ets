@@ -12,8 +12,9 @@ import { backgroundRoute, completionRoute, successExitRoute } from '../core/Sess
 import { LEVELS, LevelSpec } from '../core/LevelCatalog';
 import { levelImage, levelModel } from '../core/LevelAssets';
 import { ArtifactStage } from '../components/ArtifactStage';
-import { CollectPoint, CollectTarget, collectOrigin, collectShard, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
-import { authorizationFailureText } from '../core/AuthPolicy';
+import { ScreenRect, solvedImageRect, solvedLift, solvedPlatformRect, easeOutCubic, fitZoom, VIEW_HALF_HEIGHT } from '../core/SolvedLayout';
+import { CollectTarget, puzzleTriangles, containRect, shardCentroid, shardPose, COLLECT_HOLD, COLLECT_LAND, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
+import { AccountProfile, authorizationFailureText, normalizeProfile, profileKeys, silentLoginHint } from '../core/AuthPolicy';
 import { GameAudio } from '../core/GameAudio';
 import { clampVolume } from '../core/AudioPolicy';
 
@@ -23,14 +24,8 @@ const BLUE: string = '#79A9FF';
 const GOLD: string = '#E6C58B';
 const TEXT: string = '#F0F4FF';
 const MUTED: string = '#B5C3DF';
-interface CollectRenderShard {
-  uv: number[];
-  index: number;
-  offset: CollectTarget;
-  point: CollectPoint;
-}
-
 const CONSENT_VERSION: string = '1';
+const SOLVED_REVEAL_MS: number = 650;
 
 @Entry
 @Component
@@ -51,6 +46,8 @@ struct Index {
   @State sceneError: boolean = false;
   @State scaleValue: number = 1;
   @State completionGlow: number = 0;
+  @State solved: boolean = false;
+  @State solvedProgress: number = 0;
   @State reducedMotion: boolean = false;
   @State vibrationEnabled: boolean = true;
   @State musicEnabled: boolean = true;
@@ -63,6 +60,7 @@ struct Index {
     new loginComponentManager.LoginWithHuaweiIDButtonController();
   @State collecting: boolean = false;
   @State collectRevealed: boolean = false;
+  @State collectFade: number = 1;
   @State collectCardScale: number = 1;
   @State collectCardOpacity: number = 1;
   @State legalReturn: string = 'consent';
@@ -79,6 +77,8 @@ struct Index {
   private touchCount: number = 0;
   private puzzleWidth: number = 360;
   private puzzleHeight: number = 440;
+  private puzzleOrigin: CollectTarget = { x: 0, y: 0 };
+  private collectSource: ScreenRect | null = null;
   private stableTimer: number = -1;
   private playing: boolean = false;
   private firstCompletion: boolean = false;
@@ -93,12 +93,13 @@ struct Index {
   private collectEpoch: number = 0;
   private collectStarted: number = 0;
   private collectCanvasOrigin: CollectTarget | null = null;
-  private collectCardCenter: CollectTarget | null = null;
-  private collectCardRadius: number = 46;
+  private collectCardRect: ScreenRect | null = null;
+  private collectShards: number[][] = [];
   private collectCanvasReady: boolean = false;
   private collectPositioned: boolean = false;
   private collectWidth: number = 360;
   private collectHeight: number = 640;
+  private collectStarting: boolean = false;
   private collectTexture: ImageBitmap | null = null;
   private gameAudio: GameAudio | null = null;
   private audioWrite: Promise<void> = Promise.resolve();
@@ -130,6 +131,15 @@ struct Index {
     if (this.screen === 'puzzle' && this.playing) this.skipCompletionAnimation = true;
     if (this.screen === 'puzzle' && !this.playing) {
       this.queuePoseSave().catch(() => console.error('Puzzle pose save failed on background'));
+    }
+    if (this.solved && this.screen === 'puzzle') {
+      // The result is already saved; leave the 3D scene instead of keeping a GPU surface
+      // alive in the background, without replaying the collection animation later.
+      const first = this.firstCompletion;
+      this.destroyPuzzleScene();
+      if (first) this.galleryTargetId = this.activeLevelId;
+      this.screen = successExitRoute(first);
+      return;
     }
     this.screen = backgroundRoute(this.screen);
   }
@@ -171,8 +181,7 @@ struct Index {
       if (!this.consentSaved) { this.screen = 'welcome'; return; }
       const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
       const signedOut = await session.get('signed_out', true);
-      const guestActive = await session.get('guest_active', false);
-      if (signedOut === true || guestActive === true) this.screen = 'welcome';
+      if (signedOut === true) this.screen = 'welcome';
       else await this.authorize();
     } catch (_) { this.screen = 'welcome'; }
   }
@@ -222,7 +231,6 @@ struct Index {
         }
         const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
         await session.put('signed_out', false);
-        await session.put('guest_active', false);
         await session.flush();
       }
       if (epoch !== this.authEpoch) return;
@@ -231,17 +239,44 @@ struct Index {
       this.completed = completedIds.includes(this.activeLevelId);
       this.info = '';
       this.screen = 'gallery';
+      await this.showCachedProfile(openID);
       this.refreshAccountProfile(interactive);
     } catch (error) {
       const code = (error as BusinessError)?.code || 0;
       console.error('Huawei sign-in failed, stage=' + stage + ', code=' + code);
       if (epoch === this.authEpoch) {
         this.screen = interactive ? 'consent' : 'welcome';
-        this.info = interactive ? `${stage}失败，请重试${DEBUG && code ? `（${code}）` : ''}` : '';
+        const hint = silentLoginHint(code);
+        this.info = hint || (interactive ? `${stage}失败，请重试${DEBUG && code ? `（${code}）` : ''}` : '');
       }
     } finally {
       if (epoch === this.authEpoch) this.authBusy = false;
     }
+  }
+
+  // Show the last known nickname and avatar at once so the account card is filled offline
+  // and before the Huawei ID profile request returns.
+  private async showCachedProfile(openID: string): Promise<void> {
+    const epoch = this.authEpoch;
+    try {
+      const prefs = await preferences.getPreferences(this.context(), 'space_odyssey_profile');
+      const keys = profileKeys(openID);
+      const cached = normalizeProfile(String(await prefs.get(keys.nickname, '')),
+        String(await prefs.get(keys.avatar, '')));
+      if (epoch !== this.authEpoch || openID !== this.accountKey) return;
+      this.accountNickname = cached.nickname;
+      this.accountAvatar = cached.avatar;
+    } catch (_) { console.warn('Cached account profile unavailable'); }
+  }
+
+  private async saveCachedProfile(openID: string, profile: AccountProfile): Promise<void> {
+    try {
+      const prefs = await preferences.getPreferences(this.context(), 'space_odyssey_profile');
+      const keys = profileKeys(openID);
+      await prefs.put(keys.nickname, profile.nickname);
+      await prefs.put(keys.avatar, profile.avatar);
+      await prefs.flush();
+    } catch (_) { console.warn('Account profile cache write failed'); }
   }
 
   private async refreshAccountProfile(prompt: boolean): Promise<void> {
@@ -262,9 +297,10 @@ struct Index {
       if (response.state !== request.state || !data || data.openID !== account) {
         throw new Error('profile response mismatch');
       }
-      this.accountNickname = data.nickName?.trim() || '';
-      const avatar = data.avatarUri?.trim() || '';
-      this.accountAvatar = avatar.startsWith('https://') ? avatar : '';
+      const profile = normalizeProfile(data.nickName, data.avatarUri);
+      this.accountNickname = profile.nickname;
+      this.accountAvatar = profile.avatar;
+      await this.saveCachedProfile(account, profile);
       if (prompt && !this.accountNickname && !this.accountAvatar) {
         this.profileMessage = '华为账号未返回昵称或头像';
       }
@@ -280,15 +316,26 @@ struct Index {
     }
   }
 
+  private async clearCachedProfile(openID: string): Promise<void> {
+    try {
+      const prefs = await preferences.getPreferences(this.context(), 'space_odyssey_profile');
+      const keys = profileKeys(openID);
+      await prefs.delete(keys.nickname);
+      await prefs.delete(keys.avatar);
+      await prefs.flush();
+    } catch (_) { console.warn('Account profile cache clear failed'); }
+  }
+
   private async signOut(): Promise<void> {
+    const leaving = this.accountKey;
     try {
       const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
       await session.put('signed_out', true);
-      await session.put('guest_active', false);
       await session.flush();
       this.authEpoch++;
       this.authBusy = false;
       this.accountKey = '';
+      if (leaving) await this.clearCachedProfile(leaving);
       this.accountNickname = '';
       this.accountAvatar = '';
       this.profileBusy = false;
@@ -358,7 +405,10 @@ struct Index {
     this.info = '正在加载三维关卡…';
     this.sceneReady = false;
     this.sceneError = false;
-    this.scaleValue = 1;
+    this.fitPuzzleZoom();
+    this.solved = false;
+    this.solvedProgress = 0;
+    this.collectSource = null;
     this.initial = initialRotation();
     this.current = this.initial;
     let stage: string = '读取进度';
@@ -430,6 +480,13 @@ struct Index {
     if (this.node) this.node.rotation = this.current;
   }
 
+  // No manual zoom: the view always shows the artifact as large as the screen allows
+  // while every shard stays on screen, whatever the rotation.
+  private fitPuzzleZoom(): void {
+    this.scaleValue = fitZoom(this.puzzleWidth / this.puzzleHeight);
+    this.updatePuzzleZoom();
+  }
+
   private updatePuzzleZoom(): void {
     if (this.puzzleCamera) {
       this.puzzleCamera.fov = 2 * Math.atan(2.65 / 3.6 / this.scaleValue);
@@ -474,14 +531,13 @@ struct Index {
       if (!this.completedIds.includes(this.activeLevelId)) this.completedIds = [...this.completedIds, this.activeLevelId];
       await this.playPuzzleCompletion();
       this.info = '';
-      const oldScene = this.scene;
-      this.scene = null;
-      this.node = null;
-      this.puzzleCamera = null;
-      this.sceneReady = false;
-      oldScene?.destroy();
       const route = completionRoute(first, this.skipCompletionAnimation, this.reducedMotion);
       this.firstCompletion = first;
+      if (route === 'success') {
+        await this.presentSolved();
+        return;
+      }
+      this.destroyPuzzleScene();
       this.screen = route;
     } catch (_) {
       this.playing = false;
@@ -528,7 +584,6 @@ struct Index {
         }
         if (elapsed >= flashStart && !confirmed) {
           confirmed = true;
-          this.info = '拼合成功';
           this.gameAudio?.playEffect('success_chime');
         }
         if (confirmed) {
@@ -554,246 +609,241 @@ struct Index {
     return this.poseWrite;
   }
 
-  private exitSuccess(): void {
-    if (this.screen !== 'success') return;
-    if (this.firstCompletion) {
+  private destroyPuzzleScene(): void {
+    const oldScene = this.scene;
+    this.scene = null;
+    this.node = null;
+    this.puzzleCamera = null;
+    this.sceneReady = false;
+    this.solved = false;
+    this.solvedProgress = 0;
+    oldScene?.destroy();
+  }
+
+  // The solved picture stays in the very scene, camera and view rectangle the
+  // puzzle used: only the flat picture replaces the shards (identical pixels at
+  // the solved pose), then it glides up while the result panel fades in.
+  private async presentSolved(): Promise<void> {
+    const node = this.node;
+    if (!node) return;
+    node.rotation = identity();
+    const display = node.getNodeByPath('puzzle_display');
+    const shards = node.getNodeByPath('puzzle_shards');
+    if (display) display.visible = true;
+    if (shards) shards.visible = false;
+    this.solved = true;
+    const lift = this.solvedLiftValue();
+    const apply = (progress: number): void => {
+      this.solvedProgress = progress;
+      node.position = { x: 0, y: lift * progress, z: 0 };
+    };
+    if (this.reducedMotion || this.skipCompletionAnimation) {
+      apply(1);
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      const started = Date.now();
+      const timer = setInterval(() => {
+        const t = (Date.now() - started) / SOLVED_REVEAL_MS;
+        if (this.node !== node) {
+          clearInterval(timer);
+          resolve();
+          return;
+        }
+        apply(easeOutCubic(t));
+        if (t >= 1) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 16);
+    });
+  }
+
+  private solvedLiftValue(): number {
+    return solvedLift(this.scaleValue, this.currentLevel().stage.anchorY);
+  }
+
+  private solvedPlatform(): ScreenRect {
+    return solvedPlatformRect({ x: 0, y: 0, width: this.puzzleWidth, height: this.puzzleHeight },
+      this.currentLevel().stage, this.solvedLiftValue(), this.scaleValue);
+  }
+
+  private leaveSolved(): void {
+    if (!this.solved || this.solvedProgress < 1 || this.screen !== 'puzzle') return;
+    const first = this.firstCompletion;
+    const animate = first && !this.reducedMotion;
+    this.collectSource = animate ? solvedImageRect(
+      { x: this.puzzleOrigin.x, y: this.puzzleOrigin.y, width: this.puzzleWidth, height: this.puzzleHeight },
+      this.currentLevel().plane, this.solvedLiftValue(), this.scaleValue) : null;
+    this.destroyPuzzleScene();
+    if (first) {
       this.galleryTargetId = this.activeLevelId;
-      this.collecting = !this.reducedMotion;
+      this.collecting = animate;
       if (this.collecting) {
-        this.collectCardScale = .86;
-        this.collectCardOpacity = .08;
+        this.collectCardScale = 1;
+        this.collectCardOpacity = .35;
+        this.collectFade = 0;
         const epoch = ++this.collectEpoch;
         setTimeout(() => {
           if (epoch === this.collectEpoch && this.collectTimer < 0) this.stopCollect();
-        }, 900);
+        }, 2500);
       }
     }
-    this.screen = successExitRoute(this.firstCompletion);
+    this.screen = successExitRoute(first);
   }
 
   private stopCollect(): void {
     this.collectEpoch++;
     this.collecting = false;
     this.collectRevealed = false;
+    this.collectFade = 1;
     this.collectCardScale = 1;
     this.collectCardOpacity = 1;
     this.collectCanvasReady = false;
     this.collectPositioned = false;
+    this.collectStarting = false;
     this.collectCanvasOrigin = null;
-    this.collectCardCenter = null;
+    this.collectCardRect = null;
+    this.collectSource = null;
     if (this.collectTimer >= 0) clearInterval(this.collectTimer);
     this.collectTimer = -1;
     this.collectTexture?.close();
     this.collectTexture = null;
   }
 
+  // The result page picture is drawn at once, exactly where the solved artifact was,
+  // so there is no gap between leaving the puzzle and the animation. The break-up
+  // starts as soon as the gallery has scrolled the card into place.
   private startCollectCanvas(): void {
-    if (!this.collecting || !this.collectPositioned || !this.collectCanvasReady || this.collectTimer >= 0) return;
-    const target = this.collectTarget();
-    if (!target) return;
-    const shards = this.currentLevel().collectShards;
+    if (!this.collecting || !this.collectCanvasReady || !this.collectCanvasOrigin || !this.collectSource) return;
     try {
-      this.collectTexture = new ImageBitmap(levelImage(this.activeLevelId));
-      this.collectStarted = Date.now();
-      this.drawCollect(0, target, shards);
-      this.gameAudio?.playEffect('collect_whoosh');
+      if (!this.collectTexture) this.collectTexture = new ImageBitmap(levelImage(this.activeLevelId));
+      // A canvas resize clears its bitmap, so redraw the held picture until the timer takes over.
+      if (this.collectTimer < 0 && !this.collectStarting) this.drawCollect(0);
     } catch (_) {
       this.stopCollect();
       return;
     }
+    if (this.collectTimer >= 0 || this.collectStarting || !this.collectPositioned || !this.collectCardRect) return;
+    this.collectStarting = true;
+    this.collectShards = puzzleTriangles(this.currentLevel().grid);
+    this.collectStarted = Date.now();
+    this.gameAudio?.playEffect('collect_whoosh');
     this.collectTimer = setInterval(() => {
       const elapsed = Date.now() - this.collectStarted;
-      const currentTarget = this.collectTarget();
-      if (elapsed >= COLLECT_DURATION_MS || !currentTarget) {
+      if (elapsed >= COLLECT_DURATION_MS || !this.collectCardRect) {
         this.stopCollect();
         return;
       }
+      this.collectFade = elapsed < 360 ? easeOutCubic(elapsed / 360) : 1;
       if (elapsed >= COLLECT_LANDING_MS) {
         this.collectRevealed = true;
-        const t = Math.min(1, (elapsed - COLLECT_LANDING_MS) / 220);
-        this.collectCardOpacity = .08 + .92 * (1 - Math.pow(1 - t, 3));
-        this.collectCardScale = .86 + .14 * (1 + 2.4 * Math.pow(t - 1, 3) + 1.4 * Math.pow(t - 1, 2));
+        const k = (elapsed - COLLECT_LANDING_MS) / (COLLECT_DURATION_MS - COLLECT_LANDING_MS);
+        this.collectCardOpacity = .35 + .65 * easeOutCubic(k * 2);
+        this.collectCardScale = 1 + .05 * Math.sin(Math.PI * Math.min(1, k));
       }
       try {
-        this.drawCollect(elapsed, currentTarget, shards);
+        this.drawCollect(elapsed);
       } catch (_) {
         this.stopCollect();
       }
     }, 16);
   }
 
-  private collectTarget(): CollectTarget | null {
-    if (!this.collectCanvasOrigin || !this.collectCardCenter) return null;
-    const x = this.collectCardCenter.x - this.collectCanvasOrigin.x;
-    const y = this.collectCardCenter.y - this.collectCanvasOrigin.y;
-    if (x > 0 && y > 0 && x < this.collectWidth && y < this.collectHeight) return { x, y };
-    return null;
+  private toCanvas(rect: ScreenRect): ScreenRect {
+    const origin: CollectTarget = this.collectCanvasOrigin ?? { x: 0, y: 0 };
+    return { x: rect.x - origin.x, y: rect.y - origin.y, width: rect.width, height: rect.height };
   }
 
-  private drawCollect(elapsed: number, target: CollectTarget, shards: number[][]): void {
+  private drawCollect(elapsed: number): void {
+    const texture = this.collectTexture;
+    if (!texture || !this.collectSource || texture.width <= 0 || texture.height <= 0) return;
     const ctx = this.collectContext;
-    const width = this.collectWidth;
-    const height = this.collectHeight;
     const t = elapsed / COLLECT_DURATION_MS;
-    ctx.clearRect(0, 0, width, height);
+    const source = this.toCanvas(this.collectSource);
+    const card = this.collectCardRect ? this.toCanvas(this.collectCardRect) : source;
+    ctx.clearRect(0, 0, this.collectWidth, this.collectHeight);
+    if (t < COLLECT_HOLD) {
+      ctx.drawImage(texture, source.x, source.y, source.width, source.height);
+    } else if (t < COLLECT_LAND) {
+      for (let index = 0; index < this.collectShards.length; index++) {
+        this.drawCollectShard(texture, this.collectShards[index], index, t, source, card);
+      }
+    } else {
+      // The shards are home. Keep the picture over the card for a few frames, until the
+      // real card picture underneath is on screen, then only the light remains.
+      if (t < COLLECT_LAND + .07) {
+        const bounce = this.collectCardScale;
+        const cx = card.x + card.width / 2;
+        const cy = card.y + card.height / 2;
+        ctx.drawImage(texture, cx - card.width * bounce / 2, cy - card.height * bounce / 2,
+          card.width * bounce, card.height * bounce);
+      }
+      this.drawCollectLight((t - COLLECT_LAND) / (1 - COLLECT_LAND), card);
+    }
+  }
+
+  private drawCollectShard(texture: ImageBitmap, triangle: number[], index: number, t: number,
+    source: ScreenRect, card: ScreenRect): void {
+    const pose = shardPose(t, index, triangle, source, card);
+    const centroid = shardCentroid(triangle);
+    const ctx = this.collectContext;
     ctx.save();
     try {
-      ctx.globalAlpha = Math.max(0, (1 - t / .8) * .42);
-      ctx.fillStyle = '#050812';
-      ctx.fillRect(0, 0, width, height);
-
-      const origin = collectOrigin(width, height);
-      if (t < .38) {
-        const pulse = t / .38;
-        const ease = 1 - Math.pow(1 - pulse, 3);
-        this.drawCollectRing(origin, 24 + ease * width * .43, '#F59E0B', (1 - pulse) * .75, 2.5);
-        this.drawCollectRing(origin, 12 + ease * width * .32, '#38BDF8', (1 - pulse) * .68, 1.8);
-      }
-      if (t > .14 && t < .88) {
-        const lock = Math.min(1, (t - .14) / .35);
-        const alpha = lock * Math.min(1, (.88 - t) / .10);
-        const r = this.collectCardRadius;
-        ctx.save();
-        try {
-          ctx.translate(target.x, target.y);
-          ctx.rotate(t * 7.5);
-          ctx.setLineDash([10, 7]);
-          this.drawCollectRing({ x: 0, y: 0 }, r * (1.18 - lock * .18), '#38BDF8', alpha * .85, 2);
-          ctx.rotate(-t * 17.5);
-          ctx.setLineDash([5, 6]);
-          this.drawCollectRing({ x: 0, y: 0 }, r * .72, '#F59E0B', alpha * .9, 1.6);
-          const halo = ctx.createRadialGradient(0, 0, 1, 0, 0, r * .85);
-          halo.addColorStop(0, '#FEF3C7');
-          halo.addColorStop(.5, '#38BDF84D');
-          halo.addColorStop(1, '#38BDF800');
-          ctx.globalAlpha = alpha * .55;
-          ctx.fillStyle = halo;
-          ctx.fillRect(-r, -r, 2 * r, 2 * r);
-        } finally {
-          ctx.restore();
-        }
-      }
-      if (t < .84) this.drawCollectFlight(elapsed, target, shards);
-      if (elapsed >= COLLECT_LANDING_MS) this.drawCollectImpact(t, target);
-    } finally {
-      ctx.restore();
-    }
-  }
-
-  private drawCollectRing(center: CollectTarget, radius: number, color: string,
-    opacity: number, lineWidth: number): void {
-    const ctx = this.collectContext;
-    ctx.globalAlpha = opacity;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = lineWidth;
-    ctx.beginPath();
-    ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  private drawCollectFlight(elapsed: number, target: CollectTarget, shards: number[][]): void {
-    const texture = this.collectTexture;
-    if (!texture || !texture.width || !texture.height) return;
-    const ctx = this.collectContext;
-    const width = this.collectWidth;
-    const height = this.collectHeight;
-    const scale = width * .72 / Math.max(texture.width, texture.height);
-    const imageWidth = texture.width * scale;
-    const imageHeight = texture.height * scale;
-    const origin = collectOrigin(width, height);
-    const t = elapsed / COLLECT_DURATION_MS;
-    const assemble = Math.max(0, 1 - t / .105);
-    if (assemble > 0) {
-      ctx.globalAlpha = assemble;
-      ctx.drawImage(texture, origin.x - imageWidth / 2, origin.y - imageHeight / 2, imageWidth, imageHeight);
-    }
-    const items: CollectRenderShard[] = shards.map((uv: number[], index: number): CollectRenderShard => {
-      const offset: CollectTarget = {
-        x: ((uv[0] + uv[2] + uv[4]) / 3 - .5) * imageWidth,
-        y: ((uv[1] + uv[3] + uv[5]) / 3 - .5) * imageHeight
-      };
-      return { uv, index, offset, point: collectShard(elapsed, index, width, height, target, offset) };
-    });
-    items.sort((a, b) => a.point.depth - b.point.depth);
-    ctx.lineCap = 'round';
-    for (const item of items) {
-      if (t > .26) {
-        ctx.strokeStyle = item.index % 2 === 0 ? '#FDE68A' : '#7DD3FC';
-        ctx.globalAlpha = .34 * Math.max(0, 1 - (t - .26) / .58);
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        const tail = collectShard(elapsed - 63, item.index, width, height, target, item.offset);
-        ctx.moveTo(tail.x, tail.y);
-        for (let step = 2; step >= 0; step--) {
-          const trail = collectShard(elapsed - step * 21, item.index, width, height, target, item.offset);
-          ctx.lineTo(trail.x, trail.y);
-        }
-        ctx.stroke();
-      }
-      this.drawCollectShard(item.uv, item.point, 1 - assemble);
-    }
-  }
-
-  private drawCollectImpact(t: number, target: CollectTarget): void {
-    const ctx = this.collectContext;
-    const p = (t - .82) / .18;
-    const ease = 1 - Math.pow(1 - p, 3);
-    const alpha = 1 - p;
-    const width = this.collectWidth;
-    this.drawCollectRing(target, 16 + ease * width * .32, '#FBBF24', alpha * .95, 3.5 * (1 - p * .7));
-    this.drawCollectRing(target, 10 + ease * width * .23, '#38BDF8', alpha * .75, 1.8);
-    ctx.globalAlpha = alpha;
-    for (let i = 0; i < 34; i++) {
-      const angle = i * 2.399963;
-      const distance = ease * width * (.21 + (i % 11) * .031);
-      ctx.fillStyle = i % 2 === 0 ? '#FDE047' : '#7DD3FC';
+      ctx.translate(pose.x, pose.y);
+      ctx.rotate(pose.angle);
+      ctx.scale(pose.scale * pose.squeeze, pose.scale);
       ctx.beginPath();
-      ctx.arc(target.x + Math.cos(angle) * distance, target.y + Math.sin(angle) * distance,
-        (1.8 + (i % 6) * .48) * (1 - p * .5), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  private drawCollectShard(uv: number[], point: CollectPoint, opacity: number): void {
-    const texture = this.collectTexture;
-    if (!texture || texture.width <= 0 || texture.height <= 0) return;
-    const ctx = this.collectContext;
-    const scale = point.size * 5 / Math.max(texture.width, texture.height);
-    const w = texture.width * scale;
-    const h = texture.height * scale;
-    const u = (uv[0] + uv[2] + uv[4]) / 3;
-    const v = (uv[1] + uv[3] + uv[5]) / 3;
-    ctx.save();
-    try {
-      ctx.globalAlpha = opacity;
-      ctx.translate(point.x, point.y);
-      ctx.rotate(point.angle);
-      const yaw = Math.cos(point.yaw);
-      const pitch = Math.cos(point.pitch);
-      ctx.transform(yaw, 0, Math.sin(point.yaw) * Math.sin(point.pitch), pitch, 0, 0);
-      const facing = Math.abs(yaw * pitch);
-      const glint = Math.pow(Math.max(0, (facing - .86) / .14), 1.8);
-      ctx.shadowColor = '#FEF3C7';
-      ctx.shadowBlur = 12 * glint;
-      ctx.beginPath();
-      ctx.moveTo((uv[0] - u) * w, (uv[1] - v) * h);
-      ctx.lineTo((uv[2] - u) * w, (uv[3] - v) * h);
-      ctx.lineTo((uv[4] - u) * w, (uv[5] - v) * h);
+      ctx.moveTo((triangle[0] - centroid[0]) * source.width, (triangle[1] - centroid[1]) * source.height);
+      ctx.lineTo((triangle[2] - centroid[0]) * source.width, (triangle[3] - centroid[1]) * source.height);
+      ctx.lineTo((triangle[4] - centroid[0]) * source.width, (triangle[5] - centroid[1]) * source.height);
       ctx.closePath();
       ctx.save();
       try {
         ctx.clip();
-        ctx.drawImage(texture, -u * w, -v * h, w, h);
+        ctx.drawImage(texture, -centroid[0] * source.width, -centroid[1] * source.height,
+          source.width, source.height);
+        // A shard turned away from the viewer is darker, which reads as depth.
+        ctx.fillStyle = '#050A1E';
+        ctx.globalAlpha = (1 - pose.squeeze) * .5;
+        ctx.fill();
       } finally {
         ctx.restore();
       }
-      ctx.globalAlpha = opacity * (.35 + glint * .65);
+      ctx.globalAlpha = .3;
       ctx.strokeStyle = '#FFF4D8';
-      ctx.lineWidth = .8 + glint * .8;
+      ctx.lineWidth = .8 / pose.scale;
       ctx.stroke();
     } finally {
       ctx.restore();
     }
+  }
+
+  // A soft ring of light spreads from the card when the picture is whole again.
+  private drawCollectLight(progress: number, card: ScreenRect): void {
+    const ctx = this.collectContext;
+    const ease = easeOutCubic(progress);
+    ctx.save();
+    try {
+      ctx.globalAlpha = Math.max(0, 1 - progress) * .7;
+      ctx.strokeStyle = '#FDE68A';
+      ctx.lineWidth = 2.5 * (1 - progress * .7);
+      ctx.beginPath();
+      ctx.arc(card.x + card.width / 2, card.y + card.height / 2, card.width * (.55 + ease * .55), 0, Math.PI * 2);
+      ctx.stroke();
+    } finally {
+      ctx.restore();
+    }
+  }
+
+  private recordCollectCard(id: string, area: Area): void {
+    if (!this.collecting || this.collectRevealed || id !== this.activeLevelId) return;
+    const plane = this.currentLevel().plane;
+    this.collectCardRect = containRect({
+      x: Number(area.globalPosition.x), y: Number(area.globalPosition.y),
+      width: Number(area.width), height: Number(area.height)
+    }, plane.width / plane.height);
+    this.startCollectCanvas();
   }
 
   private touchPuzzle(event: TouchEvent): void {
@@ -821,10 +871,8 @@ struct Index {
       const dx = touches[1].x-touches[0].x, dy = touches[1].y-touches[0].y;
       const distance = Math.hypot(dx,dy), angle = Math.atan2(dy,dx);
       if (event.type === TouchType.Move && this.pinchDistance > 0) {
-        this.scaleValue = Math.max(.7,Math.min(1.5,this.scaleValue*distance/this.pinchDistance));
         this.current = multiply(axisAngle(0,0,1,screenRollDelta(angle,this.pinchAngle)),this.current);
         this.applyPuzzleView();
-        this.updatePuzzleZoom();
       }
       this.pinchDistance = distance; this.pinchAngle = angle;
       this.cancelStable();
@@ -983,9 +1031,14 @@ struct Index {
           ForEach(LEVELS, (level: LevelSpec) => {
             GridItem() {
               Column({ space: 6 }) {
-                if (this.completedIds.includes(level.id) && (!this.collecting || this.collectRevealed || level.id !== this.activeLevelId)) {
+                if (this.completedIds.includes(level.id)) {
+                  // While the shards fly in, the picture slot is laid out but invisible, so its
+                  // real position is known and the card picture appears exactly where they land.
                   Image(levelImage(level.id)).width('86%').height('72%').objectFit(ImageFit.Contain)
+                    .opacity(this.collecting && !this.collectRevealed && level.id === this.activeLevelId ? 0 : 1)
+                    .onAreaChange((_, area) => this.recordCollectCard(level.id, area))
                   Text(level.title).width('88%').fontSize(14).fontColor(TEXT).fontWeight(FontWeight.Medium)
+                    .opacity(this.collecting && !this.collectRevealed && level.id === this.activeLevelId ? 0 : 1)
                     .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
                 } else {
                   Text(level.id.slice(1)).fontSize(36).fontColor(TEXT).fontWeight(FontWeight.Medium)
@@ -999,15 +1052,6 @@ struct Index {
                 .scale({ x: this.collecting && level.id === this.activeLevelId ? this.collectCardScale : 1,
                   y: this.collecting && level.id === this.activeLevelId ? this.collectCardScale : 1 })
                 .onClick(() => { if (!this.collecting) this.openLevel(level.id); })
-                .onAreaChange((_, area) => {
-                  if (!this.collecting || this.collectRevealed || level.id !== this.activeLevelId) return;
-                  this.collectCardRadius = Math.min(Number(area.width), Number(area.height)) * .44;
-                  this.collectCardCenter = {
-                    x: Number(area.globalPosition.x) + Number(area.width) / 2,
-                    y: Number(area.globalPosition.y) + Number(area.height) / 2
-                  };
-                  this.startCollectCanvas();
-                })
             }
           }, (level: LevelSpec) => level.id)
         }.columnsTemplate('1fr 1fr').columnsGap(12).rowsGap(12).width('100%').layoutWeight(1)
@@ -1027,7 +1071,7 @@ struct Index {
               }, 48);
             }, 16);
           })
-      }.width('100%').height('100%').padding(16)
+      }.width('100%').height('100%').padding(16).opacity(this.collecting ? this.collectFade : 1)
       if (this.collecting) {
         Canvas(this.collectContext).width('100%').height('100%')
           .hitTestBehavior(HitTestMode.Block)
@@ -1052,7 +1096,7 @@ struct Index {
       Row() {
         Image($r('app.media.design_back')).width(48).height(48).padding(12)
           .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => this.exitPuzzle())
+          .onClick(() => { if (this.solved) this.leaveSolved(); else this.exitPuzzle(); })
         Blank()
         Text(`第 ${this.activeLevelId.slice(1)} 关`).fontSize(18).fontColor(TEXT)
         Blank()
@@ -1060,7 +1104,19 @@ struct Index {
       }.width('100%')
       Stack({ alignContent: Alignment.Bottom }) {
         Image($r('app.media.platform')).width('90%').aspectRatio(2)
-          .objectFit(ImageFit.Contain).accessibilityLevel('no')
+          .objectFit(ImageFit.Contain).opacity(1 - this.solvedProgress).accessibilityLevel('no')
+        if (this.solved) {
+          Image($r('app.media.platform_success')).width(this.solvedPlatform().width)
+            .height(this.solvedPlatform().height).objectFit(ImageFit.Contain).opacity(this.solvedProgress)
+            .position({ x: this.solvedPlatform().x, y: this.solvedPlatform().y })
+            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+          Image($r('app.media.success_glow')).width(this.puzzleWidth * .82).aspectRatio(1)
+            .objectFit(ImageFit.Contain).opacity(this.solvedProgress * .85)
+            .position({ x: this.puzzleWidth * .09,
+              y: this.puzzleHeight / 2 - this.solvedLiftValue() * this.solvedProgress *
+                this.scaleValue * this.puzzleHeight / (2 * VIEW_HALF_HEIGHT) - this.puzzleWidth * .41 })
+            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+        }
         if (this.sceneReady && this.scene) {
           Component3D({scene:this.scene,modelType:ModelType.TEXTURE})
             .width('100%').height('100%').backgroundColor(Color.Transparent)
@@ -1078,10 +1134,18 @@ struct Index {
           Text(this.info).fontSize(14).fontColor(GOLD).width('100%').textAlign(TextAlign.Center)
             .position({ x: 0, y: 12 }).hitTestBehavior(HitTestMode.None)
         }
+        if (this.solved) {
+          Image($r('app.media.success_title')).width('76%').height(88)
+            .objectFit(ImageFit.Contain).opacity(this.solvedProgress).position({ x: '12%', y: 4 })
+            .hitTestBehavior(HitTestMode.None).accessibilityText('解谜成功')
+          this.solvedPanel()
+        }
       }.width('100%').layoutWeight(1)
         .onAreaChange((_, area) => {
           this.puzzleWidth = Number(area.width);
           this.puzzleHeight = Number(area.height);
+          if (!this.solved) this.fitPuzzleZoom();
+          this.puzzleOrigin = { x: Number(area.globalPosition.x), y: Number(area.globalPosition.y) };
         })
         .onTouch((event: TouchEvent) => this.touchPuzzle(event))
       if (this.sceneError) { Button('重试加载').onClick(() => this.openPuzzle()) }
@@ -1091,17 +1155,37 @@ struct Index {
         }.layoutWeight(1).height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('重置')
           .onClick(() => {
           if (this.playing) return;
-          this.current = this.initial; this.scaleValue = 1;
+          this.current = this.initial;
           this.applyPuzzleView();
-          this.updatePuzzleZoom();
           this.cancelStable();
         })
         Button() {
           Image($r('app.media.design_exit_button')).width('100%').height('100%').objectFit(ImageFit.Contain)
         }.layoutWeight(1).height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('退出')
           .onClick(() => this.exitPuzzle())
-      }
+      }.opacity(1 - this.solvedProgress).enabled(!this.solved)
     }.width('100%').height('100%').padding(16)
+  }
+
+  @Builder
+  private solvedPanel() {
+    Column({ space: 10 }) {
+      Column({ space: 8 }) {
+        Text(this.currentLevel().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor(TEXT)
+          .width('100%').textAlign(TextAlign.Center)
+        Text(this.currentLevel().description).fontSize(15).fontColor(MUTED).lineHeight(22)
+          .width('100%').maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('86%').padding(14).backgroundColor('#1A2852').borderRadius(12)
+        .border({ width: 1, color: '#52679A' })
+      Column() {
+        this.artifactMetadata()
+      }.width('86%')
+      Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
+        .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
+        .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)
+        .backgroundImageSize({ width: '100%', height: '100%' })
+        .onClick(() => this.leaveSolved())
+    }.width('100%').padding({ bottom: 8 }).opacity(this.solvedProgress)
   }
 
   @Builder
@@ -1256,37 +1340,6 @@ struct Index {
     else if (this.screen === 'gallery') { this.galleryView() }
     else if (this.screen === 'puzzle') { this.puzzleView() }
     else if (this.screen === 'detail') { this.detailView() }
-    else if (this.screen === 'success') {
-      Column({ space: 14 }) {
-        Scroll() {
-          Column({ space: 12 }) {
-            Image($r('app.media.success_title')).width('76%').height(88)
-              .objectFit(ImageFit.Contain).accessibilityText('解谜成功')
-            ArtifactStage({ model: levelModel(this.activeLevelId), success: true, placement: this.currentLevel().stage })
-            if (this.firstCompletion) {
-              Column({ space: 9 }) {
-                Text(this.currentLevel().title).fontSize(22).fontWeight(FontWeight.Bold).fontColor(TEXT)
-                  .width('100%').textAlign(TextAlign.Center)
-                Text(this.currentLevel().description).fontSize(15).fontColor(MUTED).lineHeight(23)
-                  .width('100%')
-              }.width('86%').padding(16).backgroundColor('#1A2852').borderRadius(12)
-                .border({ width: 1, color: '#52679A' })
-            } else {
-              Text('恭喜！你还原了').fontSize(16).fontColor(TEXT)
-              Text(`「${this.currentLevel().title}」`).fontSize(20).fontColor(TEXT)
-            }
-            Column() {
-              this.artifactMetadata()
-            }.width('86%')
-          }.width('100%').padding({ top: 16, bottom: 12 }).alignItems(HorizontalAlign.Center)
-        }.width('100%').layoutWeight(1)
-        Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
-          .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
-          .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)
-          .backgroundImageSize({ width: '100%', height: '100%' })
-          .onClick(() => this.exitSuccess())
-      }.width('100%').height('100%').alignItems(HorizontalAlign.Center).padding({ bottom: 22 })
-    }
     else if (this.screen === 'about') {
       Column({ space: 16 }) {
         Image($r('app.media.foreground')).width(96).height(96).objectFit(ImageFit.Contain)

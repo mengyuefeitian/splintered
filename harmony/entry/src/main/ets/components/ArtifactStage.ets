@@ -4,7 +4,6 @@ import { frameArtifact, STAGE_CAMERA_DISTANCE, STAGE_CAMERA_FOV } from '../core/
 
 @Component
 export struct ArtifactStage {
-  @Prop success: boolean = false;
   @Prop model: Resource = $rawfile('level_001.glb');
   @Prop placement: StagePlacement = { width: 2, height: 2, anchorX: 0, anchorY: -1, depthSpan: 0 };
   @State private scene: Scene | null = null;
@@ -47,7 +46,7 @@ export struct ArtifactStage {
       environment.backgroundType = EnvironmentBackgroundType.BACKGROUND_NONE;
       scene.environment = environment;
       if (originalCamera) originalCamera.enabled = false;
-      const frame = frameArtifact(this.placement, this.success);
+      const frame = frameArtifact(this.placement);
       root.scale = { x: frame.size, y: frame.size, z: .001 };
       camera.position = { x: frame.cameraX, y: frame.cameraY, z: STAGE_CAMERA_DISTANCE };
       camera.fov = STAGE_CAMERA_FOV;
@@ -64,17 +63,12 @@ export struct ArtifactStage {
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
-      if (this.success) {
-        Image($r('app.media.success_glow')).width('100%').aspectRatio(1)
-          .objectFit(ImageFit.Contain).align(Alignment.Center).offset({ y: -28 })
-          .accessibilityLevel('no')
-      }
-      Image(this.success ? $r('app.media.platform_success') : $r('app.media.platform'))
+      Image($r('app.media.platform'))
         .width('100%').aspectRatio(2).objectFit(ImageFit.Contain)
         .accessibilityLevel('no')
       if (this.scene) {
         Component3D({ scene: this.scene, modelType: ModelType.TEXTURE })
-          .width('82%').height('74%').position({ x: '9%', y: this.success ? '8%' : '4%' })
+          .width('82%').height('74%').position({ x: '9%', y: '4%' })
           .backgroundColor(Color.Transparent)
       } else if (this.failed) {
         Button('重试加载藏品').offset({ y: '-44%' }).onClick(() => this.load())

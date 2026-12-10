@@ -10,7 +10,7 @@ export const STAGE_CAMERA_DISTANCE: number = 4.5;
 export const STAGE_CAMERA_FOV: number = 0.58;
 const VIEW_HEIGHT: number = .74;
 
-export function frameArtifact(placement: StagePlacement, success: boolean): StageFrame {
+export function frameArtifact(placement: StagePlacement): StageFrame {
   const halfHeight = STAGE_CAMERA_DISTANCE * Math.tan(STAGE_CAMERA_FOV / 2);
   const unitsPerStage = 2 * halfHeight / VIEW_HEIGHT;
   const grounded = placement.depthSpan > 0;
@@ -19,8 +19,8 @@ export function frameArtifact(placement: StagePlacement, success: boolean): Stag
   const footprintLimit = grounded ? .0696 * unitsPerStage / placement.depthSpan : Number.POSITIVE_INFINITY;
   const size = Math.min(widthLimit * unitsPerStage / placement.width,
     heightLimit * unitsPerStage / placement.height, footprintLimit);
-  const viewportTop = success ? .08 : .04;
-  const contactY = success ? (grounded ? .784 : .79) : (grounded ? .742 : .759);
+  const viewportTop = .04;
+  const contactY = grounded ? .742 : .759;
   const viewportContact = (contactY - viewportTop) / VIEW_HEIGHT;
   return {
     size,
