@@ -3,7 +3,10 @@
     "name": "entry",
     "type": "entry",
     "description": "$string:module_desc",
-    "metadata": [{ "name": "client_id", "value": "6917623484716882458" }],
+    "metadata": [
+      { "name": "client_id", "value": "6917623484716882458" },
+      { "name": "ohos.arkui.UIMaterial.state", "value": "enable" }
+    ],
     "mainElement": "EntryAbility",
     "deviceTypes": ["phone", "tablet"],
     "deliveryWithInstall": true,

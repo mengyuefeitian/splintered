@@ -1,5 +1,4 @@
 import { common } from '@kit.AbilityKit';
-import { window } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
 import { authentication, LoginWithHuaweiIDButton, loginComponentManager } from '@kit.AccountKit';
 import { util } from '@kit.ArkTS';
@@ -35,8 +34,10 @@ const SOLVED_REVEAL_MS: number = 650;
 @Component
 struct Index {
   @State screen: string = 'loading';
-  // Height of the system navigation indicator (vp); the gallery scrolls beneath it.
-  @State bottomInset: number = 0;
+  // System bar heights in px, published by EntryAbility; the window is laid out full screen.
+  @StorageProp('topInsetPx') topPx: number = 0;
+  @StorageProp('bottomInsetPx') bottomPx: number = 0;
+  private navStack: NavPathStack = new NavPathStack();
   @State agreed: boolean = false;
   @State info: string = '';
   @State accountKey: string = '';
@@ -69,7 +70,6 @@ struct Index {
   @State collectFade: number = 1;
   @State collectCardScale: number = 1;
   @State collectCardOpacity: number = 1;
-  @State legalReturn: string = 'consent';
   @State galleryTargetId: string = '';
   private galleryScroller: Scroller = new Scroller();
   private node: Node | null = null;
@@ -120,14 +120,7 @@ struct Index {
       }
       this.authorize(credential?.openID || '').catch(() => {});
     });
-    this.readBottomInset().catch(() => console.warn('Unable to read navigation indicator height'));
     this.checkConsent();
-  }
-
-  private async readBottomInset(): Promise<void> {
-    const win = await window.getLastWindow(this.context());
-    const area = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
-    this.bottomInset = this.getUIContext().px2vp(area.bottomRect.height);
   }
 
   onPageShow(): void {
@@ -157,6 +150,24 @@ struct Index {
     this.screen = backgroundRoute(this.screen);
   }
 
+  // System back gesture / button: step out of the current screen one level at a time.
+  onBackPress(): boolean {
+    if (this.collecting) return true;
+    switch (this.screen) {
+      case 'puzzle':
+        if (this.solved) this.leaveSolved(); else this.exitPuzzle().catch(() => {});
+        return true;
+      case 'detail':
+        this.screen = 'gallery';
+        return true;
+      case 'consent':
+        this.screen = 'welcome';
+        return true;
+      default:
+        return false;
+    }
+  }
+
   aboutToDisappear(): void {
     this.stopCollect();
     this.skipCompletionAnimation = true;
@@ -180,9 +191,16 @@ struct Index {
     else this.openPuzzle();
   }
 
+  private topInset(): number {
+    return this.getUIContext().px2vp(this.topPx);
+  }
+
+  private bottomInset(): number {
+    return this.getUIContext().px2vp(this.bottomPx);
+  }
+
   private openLegal(page: string): void {
-    this.legalReturn = this.screen;
-    this.screen = page;
+    this.navStack.pushPathByName(page, null);
   }
 
   private async checkConsent(): Promise<void> {
@@ -365,6 +383,7 @@ struct Index {
       this.completedIds = [];
       this.gameAudio?.release().catch(() => console.warn('Game audio release failed'));
       this.gameAudio = null;
+      this.navStack.clear();
       this.screen = 'consent';
       this.info = '';
     } catch (_) { this.info = '退出登录失败，请重试'; }
@@ -976,23 +995,12 @@ struct Index {
   }
 
   @Builder
-  private legalView() {
-    Column({ space: 8 }) {
-      Row() {
-        Image($r('app.media.design_back')).width(48).height(48).padding(12)
-          .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => this.screen = this.legalReturn)
-        Text(this.screen === 'terms' ? '用户协议' : '隐私政策').fontSize(22).fontColor(TEXT)
-          .layoutWeight(1).textAlign(TextAlign.Center)
-        Blank().width(48)
-      }.width('100%')
-      Scroll() {
-        Text(this.screen === 'terms' ? USER_TERMS : PRIVACY_POLICY)
-          .fontSize(15).fontColor(MUTED).lineHeight(24).width('100%')
-          .padding({ left: 8, right: 8, bottom: this.bottomInset + 16 })
-      }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
-    }.width('100%').height('100%').padding({ left: 16, right: 16, top: 8 })
+  private legalBody(terms: boolean) {
+    Scroll() {
+      Text(terms ? USER_TERMS : PRIVACY_POLICY)
+        .fontSize(15).fontColor(MUTED).lineHeight(24).width('100%')
+        .padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 16 })
+    }.width('100%').height('100%').scrollBar(BarState.Off)
   }
 
   @Builder
@@ -1037,7 +1045,7 @@ struct Index {
           Button() {
             Image($r('app.media.design_settings')).width(32).height(32).accessibilityLevel('no')
           }.width(48).height(48).padding(0).backgroundColor(Color.Transparent)
-            .accessibilityText('设置').onClick(() => { if (!this.collecting) this.screen = 'settings'; })
+            .accessibilityText('设置').onClick(() => { if (!this.collecting) this.navStack.pushPathByName('settings', null); })
         }.width('100%')
         if (this.profileMessage) {
           Text(this.profileMessage).fontSize(12).fontColor(MUTED).width('100%')
@@ -1084,9 +1092,8 @@ struct Index {
             }
           }, (level: LevelSpec) => level.id)
         }.columnsTemplate('1fr 1fr').columnsGap(12).rowsGap(12).width('100%').layoutWeight(1)
-          // Scroll the cards beneath the navigation indicator instead of stopping above it.
-          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
-          .padding({ bottom: this.bottomInset })
+          // Cards scroll beneath the navigation indicator; the end padding keeps the last row reachable.
+          .padding({ bottom: this.bottomInset() + 16 })
           .onAreaChange((_, area) => {
             const target = this.galleryTargetId;
             if (!target || Number(area.height) <= 0) return;
@@ -1103,7 +1110,7 @@ struct Index {
               }, 48);
             }, 16);
           })
-      }.width('100%').height('100%').padding(16).opacity(this.collecting ? this.collectFade : 1)
+      }.width('100%').height('100%').padding({ left: 16, right: 16, top: 16 }).opacity(this.collecting ? this.collectFade : 1)
       if (this.collecting) {
         Canvas(this.collectContext).width('100%').height('100%')
           .hitTestBehavior(HitTestMode.Block)
@@ -1277,16 +1284,9 @@ struct Index {
   }
 
   @Builder
-  private settingsView() {
+  private settingsBody() {
     Scroll() {
     Column({ space: 16 }) {
-      Row() {
-        Image($r('app.media.design_back')).width(48).height(48).padding(12)
-          .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => this.screen = 'gallery')
-        Text('设置').fontSize(22).fontColor(TEXT).layoutWeight(1).textAlign(TextAlign.Center)
-        Text(' ').fontSize(32)
-      }.width('100%')
       Text('音乐与音效').fontSize(16).fontColor(TEXT).width('100%')
       Column({space: 0}) {
         Row({space: 12}) {
@@ -1341,21 +1341,60 @@ struct Index {
         Text('关于空间迷踪').fontSize(16).fontColor(TEXT).layoutWeight(1)
         Text('›').fontSize(22).fontColor(TEXT)
       }.width('100%').height(52).padding({ left: 14, right: 14 }).backgroundColor('#22315C')
-        .borderRadius(12).onClick(() => this.screen = 'about')
+        .borderRadius(12).onClick(() => this.navStack.pushPathByName('about', null))
       Text(this.info).fontSize(12).fontColor(GOLD)
       Button('退出登录').onClick(() => this.signOut())
-    }.width('100%').padding(16)
-    }.width('100%').height('100%').align(Alignment.Top)
+    }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 16 })
+    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+  }
+
+  @Builder
+  private aboutBody() {
+    Column({ space: 16 }) {
+      Image($r('app.media.foreground')).width(96).height(96).objectFit(ImageFit.Contain)
+      Text('空间迷踪').fontSize(28).fontColor(TEXT).fontWeight(FontWeight.Bold)
+      Text('版本 0.1.0').fontSize(14).fontColor(MUTED)
+      Text('邮箱：mengyuefeitian@live.cn').fontSize(14).fontColor(MUTED)
+      Text('客服微信：xiaoanhome925').fontSize(14).fontColor(MUTED)
+      Text('隐私政策').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('privacy'))
+      Text('用户协议').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('terms'))
+    }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+  }
+
+  // Secondary pages are NavDestinations: the system draws the round back button with the
+  // immersive light material and handles the back gesture one level at a time.
+  @Builder
+  private destinations(name: string) {
+    NavDestination() {
+      if (name === 'settings') { this.settingsBody() }
+      else if (name === 'about') { this.aboutBody() }
+      else { this.legalBody(name === 'terms') }
+    }
+    .title(name === 'settings' ? '设置' : name === 'about' ? '关于空间迷踪' : name === 'terms' ? '用户协议' : '隐私政策',
+      { backgroundColor: Color.Transparent })
+    .backgroundImage($r('app.media.ui_space'), ImageRepeat.NoRepeat)
+    .backgroundImageSize(ImageSize.Cover)
   }
 
   build() {
-    Stack() {
-      Image(this.screen === 'loading' || this.screen === 'splash' ? $r('app.media.background') : $r('app.media.ui_space'))
-        .width('100%').height('100%').objectFit(ImageFit.Cover)
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-      this.pageContent()
-    }.width('100%').height('100%')
+    Navigation(this.navStack) {
+      Stack() {
+        Image(this.screen === 'loading' || this.screen === 'splash' ? $r('app.media.background') : $r('app.media.ui_space'))
+          .width('100%').height('100%').objectFit(ImageFit.Cover)
+          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+        Column() {
+          this.pageContent()
+        }.width('100%').height('100%')
+          .padding({
+            top: this.screen === 'splash' ? 0 : this.topInset(),
+            bottom: this.screen === 'splash' || this.screen === 'gallery' ? 0 : this.bottomInset()
+          })
+      }.width('100%').height('100%')
+    }
+    .hideTitleBar(true)
+    .mode(NavigationMode.Stack)
+    .navDestination(this.destinations)
+    .width('100%').height('100%')
   }
 
   @Builder
@@ -1371,23 +1410,9 @@ struct Index {
         if (this.screen === 'splash') this.enterAfterSplash().catch(() => { this.screen = 'welcome'; });
       } })
     } else if (this.screen === 'consent') { this.consentView() }
-    else if (this.screen === 'terms' || this.screen === 'privacy') { this.legalView() }
     else if (this.screen === 'welcome') { this.welcomeView() }
-    else if (this.screen === 'gallery') { this.galleryView() }
     else if (this.screen === 'puzzle') { this.puzzleView() }
     else if (this.screen === 'detail') { this.detailView() }
-    else if (this.screen === 'about') {
-      Column({ space: 16 }) {
-        Image($r('app.media.foreground')).width(96).height(96).objectFit(ImageFit.Contain)
-        Text('空间迷踪').fontSize(28).fontColor(TEXT).fontWeight(FontWeight.Bold)
-        Text('版本 0.1.0').fontSize(14).fontColor(MUTED)
-        Text('邮箱：mengyuefeitian@live.cn').fontSize(14).fontColor(MUTED)
-        Text('客服微信：xiaoanhome925').fontSize(14).fontColor(MUTED)
-        Text('隐私政策').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('privacy'))
-        Text('用户协议').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('terms'))
-        Button('返回设置').onClick(() => this.screen = 'settings')
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-    }
-    else { this.settingsView() }
+    else { this.galleryView() }
   }
 }
