@@ -8,7 +8,7 @@
 
 ![平台](https://img.shields.io/badge/平台-HarmonyOS-CE0E2D)
 ![文物](https://img.shields.io/badge/文物-72件-E6C58B)
-![版本](https://img.shields.io/badge/版本-0.1.0-79A9FF)
+![版本](https://img.shields.io/badge/版本-1.0.0-79A9FF)
 
 [官方网站](https://mengyuefeitian.github.io/splintered/) · [隐私政策](https://mengyuefeitian.github.io/splintered/privacy.html) · [用户协议](https://mengyuefeitian.github.io/splintered/terms.html)
 

@@ -1333,7 +1333,7 @@ struct Index {
     Column({ space: 16 }) {
       Image($r('app.media.foreground')).width(96).height(96).objectFit(ImageFit.Contain)
       Text('空间迷踪').fontSize(28).fontColor(TEXT).fontWeight(FontWeight.Bold)
-      Text('版本 0.1.0').fontSize(14).fontColor(MUTED)
+      Text('版本 1.0.0').fontSize(14).fontColor(MUTED)
       Text('邮箱：mengyuefeitian@live.cn').fontSize(14).fontColor(MUTED)
       Text('客服微信：xiaoanhome925').fontSize(14).fontColor(MUTED)
       Text('隐私政策').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('privacy'))
