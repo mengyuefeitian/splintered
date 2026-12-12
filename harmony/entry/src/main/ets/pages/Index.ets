@@ -977,14 +977,22 @@ struct Index {
 
   @Builder
   private legalView() {
-    Column({ space: 16 }) {
-      Text(this.screen === 'terms' ? '用户协议' : '隐私政策').fontSize(28).fontColor(TEXT)
+    Column({ space: 8 }) {
+      Row() {
+        Image($r('app.media.design_back')).width(48).height(48).padding(12)
+          .objectFit(ImageFit.Contain).accessibilityText('返回')
+          .onClick(() => this.screen = this.legalReturn)
+        Text(this.screen === 'terms' ? '用户协议' : '隐私政策').fontSize(22).fontColor(TEXT)
+          .layoutWeight(1).textAlign(TextAlign.Center)
+        Blank().width(48)
+      }.width('100%')
       Scroll() {
         Text(this.screen === 'terms' ? USER_TERMS : PRIVACY_POLICY)
           .fontSize(15).fontColor(MUTED).lineHeight(24).width('100%')
+          .padding({ left: 8, right: 8, bottom: this.bottomInset + 16 })
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-      Button('返回').onClick(() => this.screen = this.legalReturn)
-    }.width('100%').height('100%').padding(24)
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+    }.width('100%').height('100%').padding({ left: 16, right: 16, top: 8 })
   }
 
   @Builder
