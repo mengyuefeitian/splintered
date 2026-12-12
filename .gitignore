@@ -11,5 +11,8 @@ node_modules/
 *.cer
 *.csr
 *.pem
+*.key
+*.jks
+*.keystore
 harmony/build-profile.json5
 harmony/build-profile.json5.*
