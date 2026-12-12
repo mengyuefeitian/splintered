@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { LEVELS } from '../harmony/entry/src/main/ets/core/LevelCatalog.ts';
 
-assert.equal(LEVELS.length, 58);
-assert.equal(new Set(LEVELS.map(level => level.id)).size, 58);
+assert.equal(LEVELS.length, 72);
+assert.equal(new Set(LEVELS.map(level => level.id)).size, 72);
 assert.ok(LEVELS.every(level => level.era.length > 0 && level.category.length > 0));
-assert.deepEqual(LEVELS.map(level => level.id), Array.from({ length: 58 }, (_, i) => String(i + 1).padStart(3, '0')));
+assert.deepEqual(LEVELS.map(level => level.id), Array.from({ length: 72 }, (_, i) => String(i + 1).padStart(3, '0')));
 console.log('level catalog tests passed');
 
 const { readFileSync } = await import('node:fs');

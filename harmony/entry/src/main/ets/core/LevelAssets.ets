@@ -59,6 +59,20 @@ export function levelModel(id: string): Resource {
     case '056': return $rawfile('level_056.glb');
     case '057': return $rawfile('level_057.glb');
     case '058': return $rawfile('level_058.glb');
+    case '059': return $rawfile('level_059.glb');
+    case '060': return $rawfile('level_060.glb');
+    case '061': return $rawfile('level_061.glb');
+    case '062': return $rawfile('level_062.glb');
+    case '063': return $rawfile('level_063.glb');
+    case '064': return $rawfile('level_064.glb');
+    case '065': return $rawfile('level_065.glb');
+    case '066': return $rawfile('level_066.glb');
+    case '067': return $rawfile('level_067.glb');
+    case '068': return $rawfile('level_068.glb');
+    case '069': return $rawfile('level_069.glb');
+    case '070': return $rawfile('level_070.glb');
+    case '071': return $rawfile('level_071.glb');
+    case '072': return $rawfile('level_072.glb');
     default: return $rawfile('level_001.glb');
   }
 }
@@ -123,6 +137,20 @@ export function levelImage(id: string): Resource {
     case '056': return $r('app.media.level_056');
     case '057': return $r('app.media.level_057');
     case '058': return $r('app.media.level_058');
+    case '059': return $r('app.media.level_059');
+    case '060': return $r('app.media.level_060');
+    case '061': return $r('app.media.level_061');
+    case '062': return $r('app.media.level_062');
+    case '063': return $r('app.media.level_063');
+    case '064': return $r('app.media.level_064');
+    case '065': return $r('app.media.level_065');
+    case '066': return $r('app.media.level_066');
+    case '067': return $r('app.media.level_067');
+    case '068': return $r('app.media.level_068');
+    case '069': return $r('app.media.level_069');
+    case '070': return $r('app.media.level_070');
+    case '071': return $r('app.media.level_071');
+    case '072': return $r('app.media.level_072');
     default: return $r('app.media.coin');
   }
 }
