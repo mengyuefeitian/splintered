@@ -33,7 +33,7 @@ const SOLVED_REVEAL_MS: number = 650;
 @Entry
 @Component
 struct Index {
-  @State screen: string = 'loading';
+  @State @Watch('syncNavigation') screen: string = 'loading';
   // System bar heights in px, published by EntryAbility; the window is laid out full screen.
   @StorageProp('topInsetPx') topPx: number = 0;
   @StorageProp('bottomInsetPx') bottomPx: number = 0;
@@ -154,12 +154,6 @@ struct Index {
   onBackPress(): boolean {
     if (this.collecting) return true;
     switch (this.screen) {
-      case 'puzzle':
-        if (this.solved) this.leaveSolved(); else this.exitPuzzle().catch(() => {});
-        return true;
-      case 'detail':
-        this.screen = 'gallery';
-        return true;
       case 'consent':
         this.screen = 'welcome';
         return true;
@@ -189,6 +183,19 @@ struct Index {
     this.completed = this.completedIds.includes(id);
     if (this.completed) this.screen = 'detail';
     else this.openPuzzle();
+  }
+
+  // Puzzle and detail are NavDestinations driven by `screen`; every other screen is the
+  // Navigation home content, so leaving them pops back to it.
+  syncNavigation(): void {
+    if (this.screen === 'puzzle' || this.screen === 'detail') {
+      const top: string = this.navStack.getAllPathName().pop() || '';
+      if (top === this.screen) return;
+      if (top === 'puzzle' || top === 'detail') this.navStack.replacePathByName(this.screen, null);
+      else this.navStack.pushPathByName(this.screen, null);
+      return;
+    }
+    this.navStack.clear();
   }
 
   private topInset(): number {
@@ -1132,15 +1139,6 @@ struct Index {
   @Builder
   private puzzleView() {
     Column({ space: 16 }) {
-      Row() {
-        Image($r('app.media.design_back')).width(48).height(48).padding(12)
-          .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => { if (this.solved) this.leaveSolved(); else this.exitPuzzle(); })
-        Blank()
-        Text(`第 ${this.activeLevelId.slice(1)} 关`).fontSize(18).fontColor(TEXT)
-        Blank()
-        Text(' ').fontSize(32)
-      }.width('100%')
       Stack({ alignContent: Alignment.Bottom }) {
         Image($r('app.media.platform')).width('90%').aspectRatio(2)
           .objectFit(ImageFit.Contain).opacity(1 - this.solvedProgress).accessibilityLevel('no')
@@ -1191,19 +1189,15 @@ struct Index {
       Row({space: 12}) {
         Button() {
           Image($r('app.media.design_reset_button')).width('100%').height('100%').objectFit(ImageFit.Contain)
-        }.layoutWeight(1).height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('重置')
+        }.width('50%').height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('重置')
           .onClick(() => {
           if (this.playing) return;
           this.current = this.initial;
           this.applyPuzzleView();
           this.cancelStable();
         })
-        Button() {
-          Image($r('app.media.design_exit_button')).width('100%').height('100%').objectFit(ImageFit.Contain)
-        }.layoutWeight(1).height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('退出')
-          .onClick(() => this.exitPuzzle())
-      }.opacity(1 - this.solvedProgress).enabled(!this.solved)
-    }.width('100%').height('100%').padding(16)
+      }.width('100%').justifyContent(FlexAlign.Center).opacity(1 - this.solvedProgress).enabled(!this.solved)
+    }.width('100%').height('100%').padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 16 })
   }
 
   @Builder
@@ -1219,11 +1213,6 @@ struct Index {
       Column() {
         this.artifactMetadata()
       }.width('86%')
-      Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
-        .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
-        .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)
-        .backgroundImageSize({ width: '100%', height: '100%' })
-        .onClick(() => this.leaveSolved())
     }.width('100%').padding({ bottom: 8 }).opacity(this.solvedProgress)
   }
 
@@ -1254,13 +1243,6 @@ struct Index {
   private detailView() {
     Scroll() {
       Column({ space: 12 }) {
-      Row() {
-        Image($r('app.media.design_back')).width(48).height(48).padding(12)
-          .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => this.screen = 'gallery')
-        Text('藏品详情').fontSize(20).fontColor(TEXT).layoutWeight(1).textAlign(TextAlign.Center)
-        Text(' ').fontSize(32)
-      }.width('100%')
       ArtifactStage({ model: levelModel(this.activeLevelId), placement: this.currentLevel().stage })
       Text(this.currentLevel().title).fontSize(28).fontColor(TEXT).fontWeight(FontWeight.Bold)
       Text(this.currentLevel().era).fontSize(13).fontColor(GOLD)
@@ -1276,11 +1258,9 @@ struct Index {
       Row({space:12}) {
         Button('重新解谜').layoutWeight(1).height(48).fontColor(TEXT).backgroundColor('#1C2B58')
           .border({ width: 1, color: BLUE }).onClick(() => this.openPuzzle())
-        Button('返回').layoutWeight(1).height(48).fontColor(TEXT).backgroundColor('#1C2B58')
-          .border({ width: 1, color: BLUE }).onClick(() => this.screen = 'gallery')
       }
-      }.width('100%').padding(16)
-    }.width('100%').height('100%').align(Alignment.Top)
+      }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 16 })
+    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
   }
 
   @Builder
@@ -1361,6 +1341,15 @@ struct Index {
     }.width('100%').height('100%').justifyContent(FlexAlign.Center)
   }
 
+  private destinationTitle(name: string): string {
+    if (name === 'settings') return '设置';
+    if (name === 'about') return '关于空间迷踪';
+    if (name === 'terms') return '用户协议';
+    if (name === 'puzzle') return `第 ${this.activeLevelId.slice(1)} 关`;
+    if (name === 'detail') return '藏品详情';
+    return '隐私政策';
+  }
+
   // Secondary pages are NavDestinations: the system draws the round back button with the
   // immersive light material and handles the back gesture one level at a time.
   @Builder
@@ -1368,10 +1357,23 @@ struct Index {
     NavDestination() {
       if (name === 'settings') { this.settingsBody() }
       else if (name === 'about') { this.aboutBody() }
+      else if (name === 'puzzle') { this.puzzleView() }
+      else if (name === 'detail') { this.detailView() }
       else { this.legalBody(name === 'terms') }
     }
-    .title(name === 'settings' ? '设置' : name === 'about' ? '关于空间迷踪' : name === 'terms' ? '用户协议' : '隐私政策',
-      { backgroundColor: Color.Transparent })
+    .title(this.destinationTitle(name), { backgroundColor: Color.Transparent })
+    // Puzzle and detail run their own leave logic (save pose, collection animation).
+    .onBackPressed(() => {
+      if (name === 'puzzle') {
+        if (this.solved) this.leaveSolved(); else this.exitPuzzle().catch(() => {});
+        return true;
+      }
+      if (name === 'detail') {
+        this.screen = 'gallery';
+        return true;
+      }
+      return false;
+    })
     .backgroundImage($r('app.media.ui_space'), ImageRepeat.NoRepeat)
     .backgroundImageSize(ImageSize.Cover)
   }
@@ -1411,8 +1413,7 @@ struct Index {
       } })
     } else if (this.screen === 'consent') { this.consentView() }
     else if (this.screen === 'welcome') { this.welcomeView() }
-    else if (this.screen === 'puzzle') { this.puzzleView() }
-    else if (this.screen === 'detail') { this.detailView() }
+    else if (this.screen === 'puzzle' || this.screen === 'detail') { Column() {}.width('100%').height('100%') }
     else { this.galleryView() }
   }
 }

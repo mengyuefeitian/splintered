@@ -96,7 +96,7 @@ test('gallery follows the fixed catalog and shows collection progress', () => {
 
 test('gallery, controls, and collection use the reference artwork', () => {
   for (const asset of ['design_avatar', 'design_settings', 'design_card', 'design_card_completed',
-    'design_back', 'design_reset_button', 'design_exit_button']) {
+    'design_reset_button']) {
     assert.ok(readFileSync(new URL(`resources/base/media/${asset}.png`, entry)).length > 0);
     assert.match(page, new RegExp(`app\\.media\\.${asset}['"]`));
   }
@@ -116,8 +116,14 @@ test('vibration is connected to the native controls', () => {
   assert.match(page, /vibrator\.startVibration/);
 });
 
-test('the background alone expands through the system safe area', () => {
-  assert.match(page, /\.expandSafeArea\(\[SafeAreaType\.SYSTEM\], \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\]\)/);
+test('the window is immersive and every back control is the system navigation back button', () => {
+  const ability = readFileSync(new URL('entryability/EntryAbility.ets', new URL('ets/', entry)), 'utf8');
+  assert.match(ability, /setWindowLayoutFullScreen\(true\)/);
+  assert.match(ability, /topInsetPx/);
+  assert.match(page, /NavDestination\(\)/);
+  assert.match(page, /\.onBackPressed\(/);
+  assert.doesNotMatch(page, /app\.media\.design_back|app\.media\.design_exit_button/);
+  assert.doesNotMatch(page, /Button\('返回/);
 });
 
 test('detail uses the fixed original-texture stage without rotation gestures', () => {
