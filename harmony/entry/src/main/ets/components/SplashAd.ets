@@ -97,6 +97,8 @@ export struct SplashAd {
         .width('100%').height(FOOTER_HEIGHT).justifyContent(FlexAlign.Center)
       }
     }.width('100%').height('100%')
+    // Immersive: the ad reaches under the status bar and the navigation indicator.
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }
 

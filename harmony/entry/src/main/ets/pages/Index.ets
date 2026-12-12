@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { window } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
 import { authentication, LoginWithHuaweiIDButton, loginComponentManager } from '@kit.AccountKit';
 import { util } from '@kit.ArkTS';
@@ -34,6 +35,8 @@ const SOLVED_REVEAL_MS: number = 650;
 @Component
 struct Index {
   @State screen: string = 'loading';
+  // Height of the system navigation indicator (vp); the gallery scrolls beneath it.
+  @State bottomInset: number = 0;
   @State agreed: boolean = false;
   @State info: string = '';
   @State accountKey: string = '';
@@ -117,7 +120,14 @@ struct Index {
       }
       this.authorize(credential?.openID || '').catch(() => {});
     });
+    this.readBottomInset().catch(() => console.warn('Unable to read navigation indicator height'));
     this.checkConsent();
+  }
+
+  private async readBottomInset(): Promise<void> {
+    const win = await window.getLastWindow(this.context());
+    const area = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
+    this.bottomInset = this.getUIContext().px2vp(area.bottomRect.height);
   }
 
   onPageShow(): void {
@@ -1066,6 +1076,9 @@ struct Index {
             }
           }, (level: LevelSpec) => level.id)
         }.columnsTemplate('1fr 1fr').columnsGap(12).rowsGap(12).width('100%').layoutWeight(1)
+          // Scroll the cards beneath the navigation indicator instead of stopping above it.
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+          .padding({ bottom: this.bottomInset })
           .onAreaChange((_, area) => {
             const target = this.galleryTargetId;
             if (!target || Number(area.height) <= 0) return;
