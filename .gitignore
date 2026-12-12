@@ -12,4 +12,4 @@ node_modules/
 *.csr
 *.pem
 harmony/build-profile.json5
-harmony/build-profile.json5.debug*
+harmony/build-profile.json5.*

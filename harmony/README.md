@@ -4,7 +4,7 @@
 
 在 DevEco Studio 中打开本目录。包名 `com.splintered.xiaoan`。本应用 APP ID 与“OAuth 2.0客户端ID（凭据）”的 Client ID 均为 `6917623484716882458`，`module.json5` 的 `client_id` 已填此值；另一个“客户端ID”`2097474440022495040` 不用于当前 Account Kit 登录。调试签名现使用 `splintered.p12`、`splintered.cer` 和 `splintered2Debug.p7b`。2026-12-04 构建的 `entry-default-signed.hap` 已通过 `verify-app`，其内嵌 Profile 的包名和 APP ID 均正确。华为账号登录仍须在已登记的真机上验证；`entry-default-unsigned.hap` 不能部署到真机。
 
-当前提供 58 个关卡，覆盖古代钱币、古代兵器、恐龙、秦代文物和洛阳博物馆系列。关卡来源和固定编号见 [LEVEL_MANIFEST.json](../design/SpaceOdyssey/LEVEL_MANIFEST.json)。关卡沿用第 004 关的三角切分与双轴深度分布，默认使用 5×5 网格，部分细长或较小的藏品使用更密的切分，正面拼合时可任意绕画面中心转动。执行 `python3 tools/build_level_catalog.py` 可按清单重新生成全部解谜模型和代码映射，以及 007–058 的缩略图。新增关卡按固定编号继续追加。
+当前提供 72 个关卡，覆盖古代钱币、古代兵器、恐龙、秦代文物和洛阳博物馆系列。关卡来源和固定编号见 [LEVEL_MANIFEST.json](../design/SpaceOdyssey/LEVEL_MANIFEST.json)。关卡沿用第 004 关的三角切分与双轴深度分布，默认使用 5×5 网格，部分细长或较小的藏品使用更密的切分，正面拼合时可任意绕画面中心转动。执行 `python3 tools/build_level_catalog.py` 可按清单重新生成全部解谜模型和代码映射，以及 007–058 的缩略图。新增关卡按固定编号继续追加。
 
 素材来自单视角图片。原生 GLB 使用已有三角网格和深度散布流程，详情和成功页根据有效轮廓以及已标注的脚点调整展台构图。正式发布前需核验素材使用权和文案。
 

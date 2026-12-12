@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parents[1]
 catalog = root / 'harmony/entry/src/main/ets/core/LevelCatalog.ts'
 levels = [json.loads(line.strip().rstrip(',')) for line in catalog.read_text().splitlines()
           if line.lstrip().startswith('{"id":')]
-assert len(levels) == 58
+assert len(levels) == 72
 for level, spec in enumerate(levels, 1):
     p = root / f'harmony/entry/src/main/resources/rawfile/level_{level:03d}.glb'
     b = p.read_bytes()

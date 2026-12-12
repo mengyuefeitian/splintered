@@ -16,6 +16,9 @@ import { ScreenRect, solvedImageRect, solvedLift, solvedPlatformRect, easeOutCub
 import { CollectTarget, puzzleTriangles, containRect, shardCentroid, shardPose, COLLECT_HOLD, COLLECT_LAND, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
 import { AccountProfile, authorizationFailureText, normalizeProfile, profileKeys, silentLoginHint } from '../core/AuthPolicy';
 import { GameAudio } from '../core/GameAudio';
+import { PRIVACY_POLICY, USER_TERMS } from '../core/LegalText';
+import { shouldShowSplash, splashAdId } from '../core/AdPolicy';
+import { SplashAd } from '../components/SplashAd';
 import { clampVolume } from '../core/AudioPolicy';
 
 const BG: string = '#0B1020';
@@ -30,7 +33,11 @@ const SOLVED_REVEAL_MS: number = 650;
 @Entry
 @Component
 struct Index {
-  @State screen: string = 'loading';
+  @State @Watch('syncNavigation') screen: string = 'loading';
+  // System bar heights in px, published by EntryAbility; the window is laid out full screen.
+  @StorageProp('topInsetPx') topPx: number = 0;
+  @StorageProp('bottomInsetPx') bottomPx: number = 0;
+  private navStack: NavPathStack = new NavPathStack();
   @State agreed: boolean = false;
   @State info: string = '';
   @State accountKey: string = '';
@@ -63,7 +70,6 @@ struct Index {
   @State collectFade: number = 1;
   @State collectCardScale: number = 1;
   @State collectCardOpacity: number = 1;
-  @State legalReturn: string = 'consent';
   @State galleryTargetId: string = '';
   private galleryScroller: Scroller = new Scroller();
   private node: Node | null = null;
@@ -144,6 +150,18 @@ struct Index {
     this.screen = backgroundRoute(this.screen);
   }
 
+  // System back gesture / button: step out of the current screen one level at a time.
+  onBackPress(): boolean {
+    if (this.collecting) return true;
+    switch (this.screen) {
+      case 'consent':
+        this.screen = 'welcome';
+        return true;
+      default:
+        return false;
+    }
+  }
+
   aboutToDisappear(): void {
     this.stopCollect();
     this.skipCompletionAnimation = true;
@@ -167,9 +185,29 @@ struct Index {
     else this.openPuzzle();
   }
 
+  // Puzzle and detail are NavDestinations driven by `screen`; every other screen is the
+  // Navigation home content, so leaving them pops back to it.
+  syncNavigation(): void {
+    if (this.screen === 'puzzle' || this.screen === 'detail') {
+      const top: string = this.navStack.getAllPathName().pop() || '';
+      if (top === this.screen) return;
+      if (top === 'puzzle' || top === 'detail') this.navStack.replacePathByName(this.screen, null);
+      else this.navStack.pushPathByName(this.screen, null);
+      return;
+    }
+    this.navStack.clear();
+  }
+
+  private topInset(): number {
+    return this.getUIContext().px2vp(this.topPx);
+  }
+
+  private bottomInset(): number {
+    return this.getUIContext().px2vp(this.bottomPx);
+  }
+
   private openLegal(page: string): void {
-    this.legalReturn = this.screen;
-    this.screen = page;
+    this.navStack.pushPathByName(page, null);
   }
 
   private async checkConsent(): Promise<void> {
@@ -179,6 +217,14 @@ struct Index {
       this.consentSaved = version === CONSENT_VERSION;
       this.updateLoginAgreement();
       if (!this.consentSaved) { this.screen = 'welcome'; return; }
+      if (shouldShowSplash(this.consentSaved, splashAdId(DEBUG))) { this.screen = 'splash'; return; }
+      await this.enterAfterSplash();
+    } catch (_) { this.screen = 'welcome'; }
+  }
+
+  // Continue the launch flow once the splash ad is done: silent sign-in, or the welcome page.
+  private async enterAfterSplash(): Promise<void> {
+    try {
       const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
       const signedOut = await session.get('signed_out', true);
       if (signedOut === true) this.screen = 'welcome';
@@ -344,6 +390,7 @@ struct Index {
       this.completedIds = [];
       this.gameAudio?.release().catch(() => console.warn('Game audio release failed'));
       this.gameAudio = null;
+      this.navStack.clear();
       this.screen = 'consent';
       this.info = '';
     } catch (_) { this.info = '退出登录失败，请重试'; }
@@ -955,15 +1002,12 @@ struct Index {
   }
 
   @Builder
-  private legalView() {
-    Column({ space: 18 }) {
-      Text(this.screen === 'terms' ? '用户协议（开发稿）' : '隐私说明（开发稿）').fontSize(28).fontColor(TEXT)
-      Text(this.screen === 'terms' ?
-        '本开发版本用于验证空间旋转解谜。关卡素材仅供当前开发测试。正式用户协议将在发布前提供。' :
-        '同意后可使用华为账号授权。你也可以授权读取昵称和头像，用于收藏馆展示。应用在本机保存协议版本与按账号区分的解谜进度。正式隐私说明将在发布前提供。')
-        .fontSize(16).fontColor(MUTED)
-      Button('返回').onClick(() => this.screen = this.legalReturn)
-    }.width('100%').height('100%').padding(24)
+  private legalBody(terms: boolean) {
+    Scroll() {
+      Text(terms ? USER_TERMS : PRIVACY_POLICY)
+        .fontSize(15).fontColor(MUTED).lineHeight(24).width('100%')
+        .padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 16 })
+    }.width('100%').height('100%').scrollBar(BarState.Off)
   }
 
   @Builder
@@ -1008,7 +1052,7 @@ struct Index {
           Button() {
             Image($r('app.media.design_settings')).width(32).height(32).accessibilityLevel('no')
           }.width(48).height(48).padding(0).backgroundColor(Color.Transparent)
-            .accessibilityText('设置').onClick(() => { if (!this.collecting) this.screen = 'settings'; })
+            .accessibilityText('设置').onClick(() => { if (!this.collecting) this.navStack.pushPathByName('settings', null); })
         }.width('100%')
         if (this.profileMessage) {
           Text(this.profileMessage).fontSize(12).fontColor(MUTED).width('100%')
@@ -1055,6 +1099,8 @@ struct Index {
             }
           }, (level: LevelSpec) => level.id)
         }.columnsTemplate('1fr 1fr').columnsGap(12).rowsGap(12).width('100%').layoutWeight(1)
+          // Cards scroll beneath the navigation indicator; the end padding keeps the last row reachable.
+          .padding({ bottom: this.bottomInset() + 16 })
           .onAreaChange((_, area) => {
             const target = this.galleryTargetId;
             if (!target || Number(area.height) <= 0) return;
@@ -1071,7 +1117,7 @@ struct Index {
               }, 48);
             }, 16);
           })
-      }.width('100%').height('100%').padding(16).opacity(this.collecting ? this.collectFade : 1)
+      }.width('100%').height('100%').padding({ left: 16, right: 16, top: 16 }).opacity(this.collecting ? this.collectFade : 1)
       if (this.collecting) {
         Canvas(this.collectContext).width('100%').height('100%')
           .hitTestBehavior(HitTestMode.Block)
@@ -1093,15 +1139,6 @@ struct Index {
   @Builder
   private puzzleView() {
     Column({ space: 16 }) {
-      Row() {
-        Image($r('app.media.design_back')).width(48).height(48).padding(12)
-          .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => { if (this.solved) this.leaveSolved(); else this.exitPuzzle(); })
-        Blank()
-        Text(`第 ${this.activeLevelId.slice(1)} 关`).fontSize(18).fontColor(TEXT)
-        Blank()
-        Text(' ').fontSize(32)
-      }.width('100%')
       Stack({ alignContent: Alignment.Bottom }) {
         Image($r('app.media.platform')).width('90%').aspectRatio(2)
           .objectFit(ImageFit.Contain).opacity(1 - this.solvedProgress).accessibilityLevel('no')
@@ -1152,19 +1189,15 @@ struct Index {
       Row({space: 12}) {
         Button() {
           Image($r('app.media.design_reset_button')).width('100%').height('100%').objectFit(ImageFit.Contain)
-        }.layoutWeight(1).height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('重置')
+        }.width('50%').height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('重置')
           .onClick(() => {
           if (this.playing) return;
           this.current = this.initial;
           this.applyPuzzleView();
           this.cancelStable();
         })
-        Button() {
-          Image($r('app.media.design_exit_button')).width('100%').height('100%').objectFit(ImageFit.Contain)
-        }.layoutWeight(1).height(48).padding(0).backgroundColor(Color.Transparent).accessibilityText('退出')
-          .onClick(() => this.exitPuzzle())
-      }.opacity(1 - this.solvedProgress).enabled(!this.solved)
-    }.width('100%').height('100%').padding(16)
+      }.width('100%').justifyContent(FlexAlign.Center).opacity(1 - this.solvedProgress).enabled(!this.solved)
+    }.width('100%').height('100%').padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 16 })
   }
 
   @Builder
@@ -1180,11 +1213,6 @@ struct Index {
       Column() {
         this.artifactMetadata()
       }.width('86%')
-      Button(this.firstCompletion ? '返回收藏馆' : '返回详情').width('72%').height(50)
-        .fontSize(18).fontColor('#332044').backgroundColor(Color.Transparent).borderRadius(0)
-        .backgroundImage($r('app.media.design_success_button'), ImageRepeat.NoRepeat)
-        .backgroundImageSize({ width: '100%', height: '100%' })
-        .onClick(() => this.leaveSolved())
     }.width('100%').padding({ bottom: 8 }).opacity(this.solvedProgress)
   }
 
@@ -1215,13 +1243,6 @@ struct Index {
   private detailView() {
     Scroll() {
       Column({ space: 12 }) {
-      Row() {
-        Image($r('app.media.design_back')).width(48).height(48).padding(12)
-          .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => this.screen = 'gallery')
-        Text('藏品详情').fontSize(20).fontColor(TEXT).layoutWeight(1).textAlign(TextAlign.Center)
-        Text(' ').fontSize(32)
-      }.width('100%')
       ArtifactStage({ model: levelModel(this.activeLevelId), placement: this.currentLevel().stage })
       Text(this.currentLevel().title).fontSize(28).fontColor(TEXT).fontWeight(FontWeight.Bold)
       Text(this.currentLevel().era).fontSize(13).fontColor(GOLD)
@@ -1237,24 +1258,15 @@ struct Index {
       Row({space:12}) {
         Button('重新解谜').layoutWeight(1).height(48).fontColor(TEXT).backgroundColor('#1C2B58')
           .border({ width: 1, color: BLUE }).onClick(() => this.openPuzzle())
-        Button('返回').layoutWeight(1).height(48).fontColor(TEXT).backgroundColor('#1C2B58')
-          .border({ width: 1, color: BLUE }).onClick(() => this.screen = 'gallery')
       }
-      }.width('100%').padding(16)
-    }.width('100%').height('100%').align(Alignment.Top)
+      }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 16 })
+    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
   }
 
   @Builder
-  private settingsView() {
+  private settingsBody() {
     Scroll() {
     Column({ space: 16 }) {
-      Row() {
-        Image($r('app.media.design_back')).width(48).height(48).padding(12)
-          .objectFit(ImageFit.Contain).accessibilityText('返回')
-          .onClick(() => this.screen = 'gallery')
-        Text('设置').fontSize(22).fontColor(TEXT).layoutWeight(1).textAlign(TextAlign.Center)
-        Text(' ').fontSize(32)
-      }.width('100%')
       Text('音乐与音效').fontSize(16).fontColor(TEXT).width('100%')
       Column({space: 0}) {
         Row({space: 12}) {
@@ -1309,21 +1321,85 @@ struct Index {
         Text('关于空间迷踪').fontSize(16).fontColor(TEXT).layoutWeight(1)
         Text('›').fontSize(22).fontColor(TEXT)
       }.width('100%').height(52).padding({ left: 14, right: 14 }).backgroundColor('#22315C')
-        .borderRadius(12).onClick(() => this.screen = 'about')
+        .borderRadius(12).onClick(() => this.navStack.pushPathByName('about', null))
       Text(this.info).fontSize(12).fontColor(GOLD)
       Button('退出登录').onClick(() => this.signOut())
-    }.width('100%').padding(16)
-    }.width('100%').height('100%').align(Alignment.Top)
+    }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: this.bottomInset() + 16 })
+    }.width('100%').height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+  }
+
+  @Builder
+  private aboutBody() {
+    Column({ space: 16 }) {
+      Image($r('app.media.foreground')).width(96).height(96).objectFit(ImageFit.Contain)
+      Text('空间迷踪').fontSize(28).fontColor(TEXT).fontWeight(FontWeight.Bold)
+      Text('版本 0.1.0').fontSize(14).fontColor(MUTED)
+      Text('邮箱：mengyuefeitian@live.cn').fontSize(14).fontColor(MUTED)
+      Text('客服微信：xiaoanhome925').fontSize(14).fontColor(MUTED)
+      Text('隐私政策').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('privacy'))
+      Text('用户协议').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('terms'))
+    }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+  }
+
+  private destinationTitle(name: string): string {
+    if (name === 'settings') return '设置';
+    if (name === 'about') return '关于空间迷踪';
+    if (name === 'terms') return '用户协议';
+    if (name === 'puzzle') return `第 ${this.activeLevelId.slice(1)} 关`;
+    if (name === 'detail') return '藏品详情';
+    return '隐私政策';
+  }
+
+  // Secondary pages are NavDestinations: the system draws the round back button with the
+  // immersive light material and handles the back gesture one level at a time.
+  @Builder
+  private destinations(name: string) {
+    NavDestination() {
+      if (name === 'settings') { this.settingsBody() }
+      else if (name === 'about') { this.aboutBody() }
+      else if (name === 'puzzle') { this.puzzleView() }
+      else if (name === 'detail') { this.detailView() }
+      else { this.legalBody(name === 'terms') }
+    }
+    .title(this.destinationTitle(name), { backgroundColor: Color.Transparent })
+    // Puzzle and detail run their own leave logic (save pose, collection animation).
+    .onBackPressed(() => {
+      if (name === 'puzzle') {
+        if (this.solved) this.leaveSolved(); else this.exitPuzzle().catch(() => {});
+        return true;
+      }
+      if (name === 'detail') {
+        this.screen = 'gallery';
+        return true;
+      }
+      return false;
+    })
+    // The window is full screen, so the title bar has to be moved below the status bar by hand;
+    // the background still covers the padded strip.
+    .padding({ top: this.topInset() })
+    .backgroundImage($r('app.media.ui_space'), ImageRepeat.NoRepeat)
+    .backgroundImageSize(ImageSize.Cover)
   }
 
   build() {
-    Stack() {
-      Image(this.screen === 'loading' ? $r('app.media.background') : $r('app.media.ui_space'))
-        .width('100%').height('100%').objectFit(ImageFit.Cover)
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-        .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-      this.pageContent()
-    }.width('100%').height('100%')
+    Navigation(this.navStack) {
+      Stack() {
+        Image(this.screen === 'loading' || this.screen === 'splash' ? $r('app.media.background') : $r('app.media.ui_space'))
+          .width('100%').height('100%').objectFit(ImageFit.Cover)
+          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+        Column() {
+          this.pageContent()
+        }.width('100%').height('100%')
+          .padding({
+            top: this.screen === 'splash' ? 0 : this.topInset(),
+            bottom: this.screen === 'splash' || this.screen === 'gallery' ? 0 : this.bottomInset()
+          })
+      }.width('100%').height('100%')
+    }
+    .hideTitleBar(true)
+    .mode(NavigationMode.Stack)
+    .navDestination(this.destinations)
+    .width('100%').height('100%')
   }
 
   @Builder
@@ -1334,20 +1410,13 @@ struct Index {
         Image($r('app.media.foreground')).width('78%').aspectRatio(1).objectFit(ImageFit.Contain)
         Text('转动空间，发现隐藏的美').fontSize(14).fontColor(TEXT)
       }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+    } else if (this.screen === 'splash') {
+      SplashAd({ adId: splashAdId(DEBUG), onFinish: () => {
+        if (this.screen === 'splash') this.enterAfterSplash().catch(() => { this.screen = 'welcome'; });
+      } })
     } else if (this.screen === 'consent') { this.consentView() }
-    else if (this.screen === 'terms' || this.screen === 'privacy') { this.legalView() }
     else if (this.screen === 'welcome') { this.welcomeView() }
-    else if (this.screen === 'gallery') { this.galleryView() }
-    else if (this.screen === 'puzzle') { this.puzzleView() }
-    else if (this.screen === 'detail') { this.detailView() }
-    else if (this.screen === 'about') {
-      Column({ space: 16 }) {
-        Image($r('app.media.foreground')).width(96).height(96).objectFit(ImageFit.Contain)
-        Text('空间迷踪').fontSize(28).fontColor(TEXT).fontWeight(FontWeight.Bold)
-        Text('版本 0.1.0').fontSize(14).fontColor(MUTED)
-        Button('返回设置').onClick(() => this.screen = 'settings')
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-    }
-    else { this.settingsView() }
+    else if (this.screen === 'puzzle' || this.screen === 'detail') { Column() {}.width('100%').height('100%') }
+    else { this.galleryView() }
   }
 }
