@@ -7,7 +7,7 @@
 **转动空间拼合文物，发现历史文化之美**
 
 ![平台](https://img.shields.io/badge/平台-HarmonyOS-CE0E2D)
-![文物](https://img.shields.io/badge/文物-72件-E6C58B)
+![藏品](https://img.shields.io/badge/藏品-72件-E6C58B)
 ![版本](https://img.shields.io/badge/版本-1.0.0-79A9FF)
 
 [官方网站](https://mengyuefeitian.github.io/splintered/) · [隐私政策](https://mengyuefeitian.github.io/splintered/privacy.html) · [用户协议](https://mengyuefeitian.github.io/splintered/terms.html)
@@ -25,7 +25,7 @@
 ## ✨ 亮点
 
 - **空间旋转拼图**：从任意方向转动寻找角度，斜放、倒立也能拼合，正面背面都算成功。
-- **72 件文物**：每件配有名称、年代、类别和简介，边玩边了解历史。
+- **72 件藏品**：每件配有名称、年代、类别和简介，边玩边了解历史。
 - **成功仪式感**：拼合后文物转正落上金色展台，首次完成时碎片飞入收藏馆。
 - **我的空间收藏馆**：解开的文物集中收藏，随时回看。
 - **舒适体验**：沉浸式画面；音乐、音效、振动可调，可开启“减少动画”。
