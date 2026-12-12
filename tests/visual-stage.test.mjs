@@ -122,6 +122,8 @@ test('the window is immersive and every back control is the system navigation ba
   assert.match(ability, /topInsetPx/);
   assert.match(page, /NavDestination\(\)/);
   assert.match(page, /\.onBackPressed\(/);
+  const destination = page.slice(page.indexOf('private destinations('), page.indexOf('  build() {'));
+  assert.match(destination, /\.padding\(\{ top: this\.topInset\(\) \}\)/, 'the title bar clears the status bar');
   assert.doesNotMatch(page, /app\.media\.design_back|app\.media\.design_exit_button/);
   assert.doesNotMatch(page, /Button\('返回/);
 });

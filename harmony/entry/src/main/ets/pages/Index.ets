@@ -1374,6 +1374,9 @@ struct Index {
       }
       return false;
     })
+    // The window is full screen, so the title bar has to be moved below the status bar by hand;
+    // the background still covers the padded strip.
+    .padding({ top: this.topInset() })
     .backgroundImage($r('app.media.ui_space'), ImageRepeat.NoRepeat)
     .backgroundImageSize(ImageSize.Cover)
   }
