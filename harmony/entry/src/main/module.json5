@@ -11,9 +11,11 @@
     "deviceTypes": ["phone", "tablet"],
     "deliveryWithInstall": true,
     "installationFree": false,
-    "requestPermissions": [{ "name": "ohos.permission.VIBRATE" }, { "name": "ohos.permission.INTERNET" },
-      { "name": "ohos.permission.APP_TRACKING_CONSENT", "reason": "$string:tracking_reason",
-        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" } }],
+    "requestPermissions": [{ "name": "ohos.permission.VIBRATE" }, { "name": "ohos.permission.INTERNET" }
+      // Ads are off (see ADS_ENABLED in core/AdPolicy.ts). To turn them on, add a comma above and restore:
+      // { "name": "ohos.permission.APP_TRACKING_CONSENT", "reason": "$string:tracking_reason",
+      //   "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" } }
+    ],
     "pages": "$profile:main_pages",
     "abilities": [{
       "name": "EntryAbility",
