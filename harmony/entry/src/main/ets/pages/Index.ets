@@ -16,6 +16,9 @@ import { ScreenRect, solvedImageRect, solvedLift, solvedPlatformRect, easeOutCub
 import { CollectTarget, puzzleTriangles, containRect, shardCentroid, shardPose, COLLECT_HOLD, COLLECT_LAND, COLLECT_LANDING_MS, COLLECT_DURATION_MS } from '../core/CollectMotion';
 import { AccountProfile, authorizationFailureText, normalizeProfile, profileKeys, silentLoginHint } from '../core/AuthPolicy';
 import { GameAudio } from '../core/GameAudio';
+import { PRIVACY_POLICY, USER_TERMS } from '../core/LegalText';
+import { shouldShowSplash, splashAdId } from '../core/AdPolicy';
+import { SplashAd } from '../components/SplashAd';
 import { clampVolume } from '../core/AudioPolicy';
 
 const BG: string = '#0B1020';
@@ -179,6 +182,14 @@ struct Index {
       this.consentSaved = version === CONSENT_VERSION;
       this.updateLoginAgreement();
       if (!this.consentSaved) { this.screen = 'welcome'; return; }
+      if (shouldShowSplash(this.consentSaved, splashAdId(DEBUG))) { this.screen = 'splash'; return; }
+      await this.enterAfterSplash();
+    } catch (_) { this.screen = 'welcome'; }
+  }
+
+  // Continue the launch flow once the splash ad is done: silent sign-in, or the welcome page.
+  private async enterAfterSplash(): Promise<void> {
+    try {
       const session = await preferences.getPreferences(this.context(), 'space_odyssey_session');
       const signedOut = await session.get('signed_out', true);
       if (signedOut === true) this.screen = 'welcome';
@@ -956,12 +967,12 @@ struct Index {
 
   @Builder
   private legalView() {
-    Column({ space: 18 }) {
-      Text(this.screen === 'terms' ? '用户协议（开发稿）' : '隐私说明（开发稿）').fontSize(28).fontColor(TEXT)
-      Text(this.screen === 'terms' ?
-        '本开发版本用于验证空间旋转解谜。关卡素材仅供当前开发测试。正式用户协议将在发布前提供。' :
-        '同意后可使用华为账号授权。你也可以授权读取昵称和头像，用于收藏馆展示。应用在本机保存协议版本与按账号区分的解谜进度。正式隐私说明将在发布前提供。')
-        .fontSize(16).fontColor(MUTED)
+    Column({ space: 16 }) {
+      Text(this.screen === 'terms' ? '用户协议' : '隐私政策').fontSize(28).fontColor(TEXT)
+      Scroll() {
+        Text(this.screen === 'terms' ? USER_TERMS : PRIVACY_POLICY)
+          .fontSize(15).fontColor(MUTED).lineHeight(24).width('100%')
+      }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
       Button('返回').onClick(() => this.screen = this.legalReturn)
     }.width('100%').height('100%').padding(24)
   }
@@ -1318,7 +1329,7 @@ struct Index {
 
   build() {
     Stack() {
-      Image(this.screen === 'loading' ? $r('app.media.background') : $r('app.media.ui_space'))
+      Image(this.screen === 'loading' || this.screen === 'splash' ? $r('app.media.background') : $r('app.media.ui_space'))
         .width('100%').height('100%').objectFit(ImageFit.Cover)
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
@@ -1334,6 +1345,10 @@ struct Index {
         Image($r('app.media.foreground')).width('78%').aspectRatio(1).objectFit(ImageFit.Contain)
         Text('转动空间，发现隐藏的美').fontSize(14).fontColor(TEXT)
       }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+    } else if (this.screen === 'splash') {
+      SplashAd({ adId: splashAdId(DEBUG), onFinish: () => {
+        if (this.screen === 'splash') this.enterAfterSplash().catch(() => { this.screen = 'welcome'; });
+      } })
     } else if (this.screen === 'consent') { this.consentView() }
     else if (this.screen === 'terms' || this.screen === 'privacy') { this.legalView() }
     else if (this.screen === 'welcome') { this.welcomeView() }
@@ -1345,6 +1360,10 @@ struct Index {
         Image($r('app.media.foreground')).width(96).height(96).objectFit(ImageFit.Contain)
         Text('空间迷踪').fontSize(28).fontColor(TEXT).fontWeight(FontWeight.Bold)
         Text('版本 0.1.0').fontSize(14).fontColor(MUTED)
+        Text('邮箱：mengyuefeitian@live.cn').fontSize(14).fontColor(MUTED)
+        Text('客服微信：xiaoanhome925').fontSize(14).fontColor(MUTED)
+        Text('隐私政策').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('privacy'))
+        Text('用户协议').fontSize(14).fontColor(BLUE).onClick(() => this.openLegal('terms'))
         Button('返回设置').onClick(() => this.screen = 'settings')
       }.width('100%').height('100%').justifyContent(FlexAlign.Center)
     }

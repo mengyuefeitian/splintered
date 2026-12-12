@@ -1,4 +1,5 @@
 { "string": [
   { "name": "module_desc", "value": "空间迷踪原生解谜游戏" },
-  { "name": "entry_desc", "value": "空间迷踪" }
+  { "name": "entry_desc", "value": "空间迷踪" },
+  { "name": "tracking_reason", "value": "用于向你展示更相关的广告，拒绝后仍可正常使用" }
 ] }
